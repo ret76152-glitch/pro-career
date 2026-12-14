@@ -558,7 +558,8 @@ function nationOf(country){ return NATIONS[country] || 70; }
 function flagOf(country){ return FLAGS[country] || '🌍'; }
 function clubStrength(club){ return club ? club.prestige : 60; }
 function totalFollowers(p){
-  return (p.followers.instagram || 0) + (p.followers.tiktok || 0);
+  const f = p.followers || {};
+  return (f.instagram || 0) + (f.tiktok || 0) + (f.youtube || 0) + (f.telegram || 0);
 }
 
 /* ---------------- squads ---------------- */

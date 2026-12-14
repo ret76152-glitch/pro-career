@@ -635,6 +635,7 @@ function renderHub(host){
   host.innerHTML = `
     ${renderPlayerHero()}
     ${renderNextMatch()}
+    ${S.season.mediaEvent ? mediaEventHTML(S.season.mediaEvent) : ''}
     <div class="stats-row">
       <div class="stat-box"><span>Матчи</span><b>${st.apps}</b><small>в основе: ${st.starts}</small></div>
       <div class="stat-box"><span>Голы</span><b>${st.goals}</b><small>+ ${st.assists} ассистов</small></div>
@@ -1174,6 +1175,10 @@ function renderTransfers(host){
       ${offers.length ? offers.map((o,i)=>offerHTML(o,i)).join('') : `<div class="empty-state" style="padding:30px"><span class="big">📭</span>Предложений пока нет.${open?'<br><button class="link-btn" onclick="askAgent()">Попросить агента найти варианты →</button>':'<br>Дождись трансферного окна.'}</div>`}
       ${open ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn small ghost" onclick="askAgent()">Попросить агента</button><button class="btn small ghost" onclick="requestTransferUI()">Запросить трансфер</button></div>` : ''}
     </section>
+    <section class="panel" style="margin-bottom:16px">
+      <div class="panel-head"><h3>Слухи об интересе</h3><span class="muted">${(S.rumors || []).length}</span></div>
+      ${(S.rumors || []).length ? `<div class="news-list">${S.rumors.slice(0,6).map(r=>`<div class="news-item"><span class="news-dot"></span><div>${esc(r.text)}<div class="news-time">${seasonLabel(r.season)} · неделя ${r.week+1}</div></div></div>`).join('')}</div>` : '<div class="empty-small">Пока нет слухов. Играй ярко — и клубы начнут интересоваться.</div>'}
+    </section>
     <div class="two-col">
       <section class="panel"><div class="panel-head"><h3>История переходов</h3><span class="muted">${S.transfers.length}</span></div>
         ${S.transfers.length ? `<div class="timeline">${S.transfers.map(t=>`<div class="timeline-item"><span class="timeline-dot"></span><div><b>${esc(t.to)}</b> · ${t.type==='loan'?'аренда':'трансфер'}${t.fee?' · '+fmtMoney(t.fee):''}<div class="muted small">${esc(t.from)} → ${esc(t.to)} · ${seasonLabel(t.season)}</div></div></div>`).join('')}</div>` : '<div class="empty-small">Переходов пока не было.</div>'}
@@ -1327,6 +1332,7 @@ function renderNational(host){
             ? `Тренер сборной следит за тобой. Уровень ${p.overall} позволяет получать вызовы.`
             : `Для вызова нужно поднять рейтинг примерно до ${Math.max(0, strength-14)} или набрать репутацию. Пока тренер выбирает других.`}
         </div>
+        <div class="summary-row" style="margin-top:10px"><span>Интерес сборной</span><b>${Math.round(nationalSelectionChance()*100)}%</b></div>
         <div class="panel-head" style="margin-top:16px"><h3>Ближайшие сборы</h3></div>
         ${upcoming.length ? upcoming.map(x=>`<div class="tournament-card"><span class="tr-icon">✈️</span><div><b>Товарищеский / отборочный матч</b><span>${shortDate(addDaysISO(`${S.season.year}-07-01`, x.i*7))} · неделя ${x.i+1}</span></div></div>`).join('') : '<div class="empty-small">В этом сезоне больше нет международных пауз.</div>'}
       </section>
@@ -1365,14 +1371,20 @@ function renderSocial(host){
   const p = S.player;
   const ig = p.followers.instagram || 0;
   const tt = p.followers.tiktok || 0;
+  const yt = p.followers.youtube || 0;
+  const tg = p.followers.telegram || 0;
+  const tab = uiState.socialTab;
   host.innerHTML = `
     <div class="page-head"><div><h2>Соцсети</h2><p>Аудитория, контент и рекламные контракты. Посты влияют на популярность и доход.</p></div>
-      <button class="btn" onclick="openPostModal('${uiState.socialTab}')">＋ Создать контент</button></div>
+      ${tab === 'wikipedia' ? '' : `<button class="btn" onclick="openPostModal('${tab}')">＋ Создать контент</button>`}</div>
     <div class="social-tabs">
-      <button class="social-tab ${uiState.socialTab==='instagram'?'active':''}" onclick="setSocialTab('instagram')"><span class="dot ig"></span>Instagram <span class="st-count">${fmtShort(ig)}</span></button>
-      <button class="social-tab ${uiState.socialTab==='tiktok'?'active':''}" onclick="setSocialTab('tiktok')"><span class="dot tt"></span>TikTok <span class="st-count">${fmtShort(tt)}</span></button>
+      <button class="social-tab ${tab==='instagram'?'active':''}" onclick="setSocialTab('instagram')"><span class="dot ig"></span>Instagram <span class="st-count">${fmtShort(ig)}</span></button>
+      <button class="social-tab ${tab==='tiktok'?'active':''}" onclick="setSocialTab('tiktok')"><span class="dot tt"></span>TikTok <span class="st-count">${fmtShort(tt)}</span></button>
+      <button class="social-tab ${tab==='youtube'?'active':''}" onclick="setSocialTab('youtube')">▶ YouTube <span class="st-count">${fmtShort(yt)}</span></button>
+      <button class="social-tab ${tab==='telegram'?'active':''}" onclick="setSocialTab('telegram')">✈ Telegram <span class="st-count">${fmtShort(tg)}</span></button>
+      <button class="social-tab ${tab==='wikipedia'?'active':''}" onclick="setSocialTab('wikipedia')">📖 Wikipedia</button>
     </div>
-    ${uiState.socialTab==='tiktok' ? socialTikTok(p) : socialInstagram(p)}
+    ${tab==='tiktok' ? socialTikTok(p) : tab==='youtube' ? socialYouTube(p) : tab==='telegram' ? socialTelegram(p) : tab==='wikipedia' ? socialWikipedia(p) : socialInstagram(p)}
     <div class="two-col" style="margin-top:16px">
       <section class="panel">
         <div class="panel-head"><h3>Рекламные контракты</h3><span class="muted">${p.sponsors.length}/3</span></div>
@@ -1384,12 +1396,13 @@ function renderSocial(host){
         <div class="summary-grid">
           <div class="summary-row"><span>Instagram</span><b>${fmt(ig)}</b></div>
           <div class="summary-row"><span>TikTok</span><b>${fmt(tt)}</b></div>
+          <div class="summary-row"><span>YouTube</span><b>${fmt(yt)}</b></div>
+          <div class="summary-row"><span>Telegram</span><b>${fmt(tg)}</b></div>
           <div class="summary-row"><span>Спонсорский доход</span><b>${fmtMoney(p.sponsors.reduce((a,s)=>a+s.weekly,0))}/нед</b></div>
           <div class="summary-row"><span>Репутация</span><b>${p.reputation.toFixed(1)}</b></div>
         </div>
         <div class="cost-card" style="margin-top:12px">
-          Instagram — до ${socialPostLimit('instagram')} постов в неделю, TikTok — до ${socialPostLimit('tiktok')} видео в неделю.
-          Осталось в этом туре: Instagram ${Math.max(0, socialPostLimit('instagram') - socialPostsThisWeek('instagram'))}, TikTok ${Math.max(0, socialPostLimit('tiktok') - socialPostsThisWeek('tiktok'))}.
+          Instagram — ${socialPostLimit('instagram')}/нед · TikTok — ${socialPostLimit('tiktok')}/нед · YouTube — ${socialPostLimit('youtube')}/нед · Telegram — ${socialPostLimit('telegram')}/нед.
           Матчи, голы и трофеи ускоряют рост подписчиков.
         </div>
       </section>
@@ -1429,19 +1442,96 @@ function socialTikTok(p){
     </div>
   </div>`;
 }
+function socialYouTube(p){
+  const posts = p.posts.youtube || [];
+  const views = posts.reduce((a,x)=>a + (x.likes || 0) * 8, 0);
+  return `<div class="yt-profile">
+    <div class="yt-banner"></div>
+    <div class="yt-head">
+      <div class="yt-avatar">${avatarSVG(p)}</div>
+      <div class="yt-info">
+        <h2>${esc(playerFullName(p))}</h2>
+        <div class="muted small">@${slugName(p.firstName + p.lastName)} · ${fmt(p.followers.youtube || 0)} подписчиков · ${posts.length} видео · ${fmtShort(views)} просмотров</div>
+        <div class="muted small">Футбол, тренировки, влоги и жизнь вне поля.</div>
+      </div>
+      <button class="btn" onclick="openPostModal('youtube')">＋ Новое видео</button>
+    </div>
+    <div class="yt-grid">
+      ${posts.length ? posts.map(post => `<div class="yt-card" style="background:${postGradient(post.seed)}" onclick="openInstaPost('${post.id}')"><div class="yt-thumb"><span>▶</span></div><div class="yt-card-title">${esc(post.caption.slice(0,60))}</div><div class="muted small">${fmtShort(post.likes*8)} просмотров · ${fmtShort(post.likes)} лайков</div></div>`).join('') : '<div class="empty-small">Пока нет видео. Загрузи первое.</div>'}
+    </div>
+  </div>`;
+}
+function socialTelegram(p){
+  const posts = p.posts.telegram || [];
+  return `<div class="tg-profile">
+    <div class="tg-head">
+      <div class="tg-avatar">${avatarSVG(p)}</div>
+      <div class="tg-info"><h2>${esc(playerFullName(p))}</h2><div class="muted small">@${slugName(p.firstName + p.lastName)} · ${fmt(p.followers.telegram || 0)} подписчиков · ${posts.length} постов</div></div>
+      <button class="btn" onclick="openPostModal('telegram')">＋ Написать пост</button>
+    </div>
+    <div class="tg-feed">
+      ${posts.length ? posts.map(post => `<div class="tg-post"><div class="tg-post-head"><b>${esc(playerFullName(p))}</b><span class="muted small">неделя ${post.week + 1}</span></div><div class="tg-post-text">${esc(post.caption)}</div><div class="tg-post-stats muted small">👁 ${fmtShort(post.likes*4)} · ❤️ ${fmtShort(post.likes)}</div></div>`).join('') : '<div class="empty-small">Канал пока пуст. Опубликуй первый пост.</div>'}
+    </div>
+  </div>`;
+}
+function socialWikipedia(p){
+  const c = p.stats.career;
+  const hist = (p.stats.history || []).slice().reverse();
+  const club = currentClub();
+  const trophies = p.trophies || [];
+  const awards = p.awards || [];
+  return `<div class="wiki-page">
+    <div class="wiki-title-row"><h1>${esc(playerFullName(p))}</h1><span class="wiki-lang">Википедия</span></div>
+    <div class="wiki-infobox">
+      <div class="wiki-avatar">${avatarSVG(p)}</div>
+      <div class="wiki-row"><span>Полное имя</span><b>${esc(playerFullName(p))}</b></div>
+      <div class="wiki-row"><span>Позиция</span><b>${esc(positionName(p.position))}</b></div>
+      <div class="wiki-row"><span>Клуб</span><b>${esc(club ? club.name : 'Свободный агент')}</b></div>
+      <div class="wiki-row"><span>Номер</span><b>${p.number}</b></div>
+      <div class="wiki-row"><span>Возраст</span><b>${p.age}</b></div>
+      <div class="wiki-row"><span>Страна</span><b>${flagOf(p.country)} ${esc(p.country)}</b></div>
+      <div class="wiki-row"><span>Матчи / голы</span><b>${c.apps} / ${c.goals}</b></div>
+      <div class="wiki-row"><span>Ассисты</span><b>${c.assists}</b></div>
+      <div class="wiki-row"><span>Трофеи</span><b>${trophies.length}</b></div>
+      <div class="wiki-row"><span>Награды</span><b>${awards.length}</b></div>
+    </div>
+    <p class="wiki-lead"><b>${esc(playerFullName(p))}</b> — ${esc(p.country)} футболист, ${esc(positionName(p.position).toLowerCase())}. Выступает за ${esc(club ? club.name : 'свободный агент')}. Известен выступлениями за клубы и сборную ${esc(p.country)}.</p>
+    <h2>Клубная карьера</h2>
+    <table class="wiki-table"><thead><tr><th>Сезон</th><th>Клуб</th><th>Лига</th><th>М</th><th>Г</th><th>А</th></tr></thead><tbody>
+      ${hist.length ? hist.map(h=>`<tr><td>${seasonLabel(h.year)}</td><td>${esc(h.clubName)}</td><td>${esc(h.leagueName)}</td><td>${h.apps}</td><td>${h.goals}</td><td>${h.assists}</td></tr>`).join('') : '<tr><td colspan="6">Пока нет завершённых сезонов.</td></tr>'}
+    </tbody></table>
+    <h2>Достижения</h2>
+    <ul class="wiki-list">
+      ${trophies.length || awards.length ? [...trophies.map(t=>`<li>🏆 ${esc(t.name)} (${t.season})</li>`), ...awards.map(a=>`<li>🏅 ${esc(a.name)} (${a.season})</li>`)].join('') : '<li>Пока нет трофеев и наград.</li>'}
+    </ul>
+    <h2>Статистика</h2>
+    <table class="wiki-table"><thead><tr><th>Турнир</th><th>М</th><th>Г</th><th>А</th></tr></thead><tbody>
+      <tr><td>Лига</td><td>${c.leagueApps||0}</td><td>${c.leagueGoals||0}</td><td>${c.leagueAssists||0}</td></tr>
+      <tr><td>Кубок</td><td>${c.cupApps||0}</td><td>${c.cupGoals||0}</td><td>${c.cupAssists||0}</td></tr>
+      <tr><td>Лига чемпионов</td><td>${c.uclApps||0}</td><td>${c.uclGoals||0}</td><td>${c.uclAssists||0}</td></tr>
+      <tr><td>Сборная</td><td>${c.nationalApps||0}</td><td>${c.nationalGoals||0}</td><td>${c.nationalAssists||0}</td></tr>
+    </tbody></table>
+  </div>`;
+}
 function openPostModal(platform){
   const types = platform==='tiktok'
     ? [['video','Видео'],['matchday','Матчдей'],['training','Тренировка'],['trend','Тренд'],['promo','Промо']]
+    : platform==='youtube'
+    ? [['video','Видео'],['vlog','Влог'],['training','Тренировка'],['matchday','Матчдей']]
+    : platform==='telegram'
+    ? [['post','Пост'],['news','Новость'],['promo','Промо'],['matchday','Матчдей']]
     : [['video','Reels'],['matchday','Матчдей'],['training','Тренировка'],['lifestyle','Лайфстайл'],['promo','Промо']];
+  const pname = {instagram:'Instagram', tiktok:'TikTok', youtube:'YouTube', telegram:'Telegram'}[platform] || platform;
+  const unit = platform==='tiktok'||platform==='youtube' ? 'видео' : 'поста';
   openModal(`
-    <div class="modal-head"><div><div class="kicker">${platform==='tiktok'?'TikTok':'Instagram'}</div><h3>Новый пост</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
+    <div class="modal-head"><div><div class="kicker">${pname}</div><h3>Новый пост</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
     <form class="modal-form" onsubmit="return submitPost(event,'${platform}')">
       <div class="field">Тип контента
         <div class="chips" id="post-types">${types.map(([id,label],i)=>`<button type="button" class="chip ${i===0?'active':''}" data-val="${id}" onclick="pickChip(this)">${label}</button>`).join('')}</div>
       </div>
       <label class="field">Подпись<textarea id="post-caption" maxlength="200" placeholder="Что рассказать фанатам?"></textarea></label>
       <div class="cost-card">
-        Лимит на этой неделе: ${socialPostLimit(platform)} ${platform==='tiktok'?'видео':'поста'}.
+        Лимит на этой неделе: ${socialPostLimit(platform)} ${unit}.
         Осталось: ${Math.max(0, socialPostLimit(platform) - socialPostsThisWeek(platform))}.
         Видео и Reels дают больше охвата.
       </div>
@@ -1467,13 +1557,16 @@ function pickChip(btn){
 }
 function openInstaPost(id){
   const p = S.player;
-  const post = (p.posts.instagram || []).find(x => x.id === id);
+  const platforms = ['instagram','tiktok','youtube','telegram'];
+  const platform = platforms.find(k => (p.posts[k] || []).some(x => x.id === id)) || 'instagram';
+  const post = (p.posts[platform] || []).find(x => x.id === id);
   if (!post) return;
+  const pname = {instagram:'Instagram', tiktok:'TikTok', youtube:'YouTube', telegram:'Telegram'}[platform] || 'Публикация';
   const pool = ['огонь 🔥','это хайлайт сезона','подписался, жду следующий матч','голос стадиона','легенда растёт','когда в мой город?','лучший трансфер года','на репите'];
   const comments = [];
   for (let i=0;i<ri(2,4);i++) comments.push(pick(pool));
   openModal(`
-    <div class="modal-head"><div><div class="kicker">Instagram</div><h3>Публикация</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
+    <div class="modal-head"><div><div class="kicker">${pname}</div><h3>Публикация</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
     <div style="aspect-ratio:1;border-radius:16px;background:${postGradient(post.seed)};margin-bottom:14px"></div>
     <div style="font-size:13px;line-height:1.55">${esc(post.caption)}</div>
     <div style="display:flex;gap:18px;margin:12px 0;font-size:12px;color:#b9cdc2"><span>❤️ ${fmt(post.likes)}</span><span>💬 ${post.comments}</span><span>📅 неделя ${post.week+1}</span></div>
@@ -1582,6 +1675,18 @@ function renderCareer(host){
         </section>
         <section class="panel"><div class="panel-head"><h3>Награды</h3><span class="muted">${p.awards.length}</span></div>
           ${p.awards.length ? `<div class="award-list">${p.awards.slice().reverse().map(a=>`<div class="award-row"><span>🏅</span><b>${esc(a.name)}</b><span>${a.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Наград пока нет.</div>'}
+        </section>
+        <section class="panel"><div class="panel-head"><h3>Личные рекорды</h3></div>
+          <div class="summary-grid">
+            <div class="summary-row"><span>Голов за сезон</span><b>${(p.records||{}).seasonGoals||0}</b></div>
+            <div class="summary-row"><span>Ассистов за сезон</span><b>${(p.records||{}).seasonAssists||0}</b></div>
+            <div class="summary-row"><span>Лучшая средняя оценка</span><b>${(p.records||{}).seasonRating?p.records.seasonRating.toFixed(2):'—'}</b></div>
+            <div class="summary-row"><span>Голов за карьеру</span><b>${(p.records||{}).careerGoals||0}</b></div>
+            <div class="summary-row"><span>Ассистов за карьеру</span><b>${(p.records||{}).careerAssists||0}</b></div>
+          </div>
+        </section>
+        <section class="panel"><div class="panel-head"><h3>Медиа</h3><span class="muted">${(p.mediaLog||[]).length}</span></div>
+          ${(p.mediaLog||[]).length ? `<div class="news-list">${p.mediaLog.slice(0,8).map(m=>`<div class="news-item"><span class="news-dot"></span><div><b>${esc(m.title)}</b> — ${esc(m.choice)}<div class="news-time">${seasonLabel(m.season)}${m.text?' · '+esc(m.text):''}</div></div></div>`).join('')}</div>` : '<div class="empty-small">Интервью и пресс-конференции появятся после матчей.</div>'}
         </section>
       </div>
     </div>
@@ -1721,6 +1826,16 @@ function trainingSummary(tr){
   if (tr.type === 'recovery') return tr.healed ? 'Восстановление завершено.' : `Лечение: осталось ${S.player.injury ? S.player.injury.weeks : 0} нед.`;
   return 'Тренировка завершена.';
 }
+function mediaEventHTML(event){
+  if (!event) return '';
+  return `<section class="panel media-event">
+    <div class="panel-head"><h3>${esc(event.title)}</h3><span class="muted">${esc(event.source || 'СМИ')}</span></div>
+    <p class="media-text">${esc(event.text)}</p>
+    <div class="media-options">
+      ${event.options.map((o,i)=>`<button class="media-option" onclick="resolveMediaEvent(${i})"><b>${esc(o.label)}</b>${o.reply?`<span>${esc(o.reply)}</span>`:''}</button>`).join('')}
+    </div>
+  </section>`;
+}
 function showWeeklySummary(summary, seasonSummary){
   pendingSeasonSummary = seasonSummary || null;
   window._weeklyDetails = (summary.matches || []).filter(m => m && m.detail).map(m => m.detail);
@@ -1743,6 +1858,8 @@ function showWeeklySummary(summary, seasonSummary){
   const f = summary.finance || {};
   const ig = summary.followers ? summary.followers.instagram : 0;
   const tt = summary.followers ? summary.followers.tiktok : 0;
+  const yt = summary.followers ? summary.followers.youtube : 0;
+  const tg = summary.followers ? summary.followers.telegram : 0;
   const tpGained = (summary.matches || []).reduce((a,m) => a + ((m && m.trainingPoints) || 0), 0);
   openModal(`
     <div class="modal-head"><div><div class="kicker">${esc(summary.date||'')}</div><h3>Итоги недели</h3></div><button class="icon-btn" onclick="weeklyContinue()">✕</button></div>
@@ -1752,9 +1869,10 @@ function showWeeklySummary(summary, seasonSummary){
       ${matches || '<div class="summary-row"><span>Матчи</span><b>на этой неделе не было</b></div>'}
       ${f.change!==undefined?`<div class="summary-row"><span>Финансы за неделю</span><b class="${f.change>=0?'pos':'neg'}">${f.change>=0?'+':''}${fmtMoney(f.change)}</b></div>`:''}
       ${f.net!==undefined?`<div class="summary-row"><span>Зарплата и бонусы</span><b>+${fmtMoney(f.net+f.sponsors)}</b></div>`:''}
-      ${ig||tt?`<div class="summary-row"><span>Новые подписчики</span><b>+${fmt(ig+tt)}</b></div>`:''}
+      ${ig||tt||yt||tg?`<div class="summary-row"><span>Новые подписчики</span><b>+${fmt(ig+tt+yt+tg)}</b></div>`:''}
       ${summary.offersAdded?`<div class="summary-row"><span>Трансферные предложения</span><b>+${summary.offersAdded}</b></div>`:''}
     </div>
+    ${S.season.mediaEvent ? mediaEventHTML(S.season.mediaEvent) : ''}
     ${(summary.events||[]).length?`<div class="event-list">${summary.events.map(e=>`<div class="event-item ${e.kind}"><span>${esc(e.text)}</span></div>`).join('')}</div>`:''}
     ${window._weeklyDetails.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${window._weeklyDetails.map((d,i)=>`<button class="btn small ghost" onclick="openWeeklyMatch(${i})">▶ ${compLabel(d.comp)} · ${esc(d.playerSide==='home'?d.awayName:d.homeName)}</button>`).join('')}</div>`:''}
     <button class="btn wide" onclick="weeklyContinue()">Продолжить</button>`);
@@ -1789,6 +1907,7 @@ function showSeasonSummary(sm){
     </div>
     ${sm.trophies.length?`<div class="event-list">${sm.trophies.map(t=>`<div class="event-item good"><b>🏆 ${esc(t.name)}</b></div>`).join('')}</div>`:''}
     ${wins.length?`<div class="panel-head"><h3>Награды сезона</h3></div><div class="award-list">${wins.map(a=>`<div class="award-row"><span>🏅</span><b>${esc(a)}</b></div>`).join('')}</div>`:''}
+    ${(sm.records||[]).length?`<div class="panel-head" style="margin-top:14px"><h3>Личные рекорды</h3></div><div class="event-list">${sm.records.map(r=>`<div class="event-item good"><b>📈 ${esc(r)}</b></div>`).join('')}</div>`:''}
     <button class="btn wide" style="margin-top:16px" onclick="seasonContinue()">В межсезонье →</button>`);
 }
 function seasonContinue(){

@@ -53,9 +53,11 @@ function moneyDelta(v){
 }
 function addFollowers(n, split){
   if (!S || n <= 0) return;
-  const k = split || 0.52;
-  S.player.followers.instagram += Math.round(n * k);
-  S.player.followers.tiktok += Math.round(n * (1-k));
+  const f = S.player.followers;
+  f.instagram = (f.instagram || 0) + Math.round(n * .38);
+  f.tiktok = (f.tiktok || 0) + Math.round(n * .27);
+  f.youtube = (f.youtube || 0) + Math.round(n * .22);
+  f.telegram = (f.telegram || 0) + Math.round(n * .13);
 }
 
 /* ---------------- player creation ---------------- */
@@ -116,12 +118,14 @@ function createPlayer(input){
     value: 0,
     money: 3000,
     trainingPoints: 0,
-    followers: {instagram: 500 + ri(0,900), tiktok: 250 + ri(0,650)},
+    followers: {instagram: 500 + ri(0,900), tiktok: 250 + ri(0,650), youtube: 120 + ri(0,200), telegram: 80 + ri(0,150)},
     sponsors: [],
     assets: [],
-    posts: {instagram: [], tiktok: []},
-    lastPost: {instagram: -1, tiktok: -1},
-    weeklyPosts: {week: -1, instagram: 0, tiktok: 0},
+    posts: {instagram: [], tiktok: [], youtube: [], telegram: []},
+    lastPost: {instagram: -1, tiktok: -1, youtube: -1, telegram: -1},
+    weeklyPosts: {week: -1, instagram: 0, tiktok: 0, youtube: 0, telegram: 0},
+    records: {seasonGoals:0, seasonAssists:0, seasonRating:0, careerGoals:0, careerAssists:0},
+    mediaLog: [],
     lastVacationWeek: -1,
     lifestyleScore: 0,
     transferRequested: false,
@@ -211,6 +215,7 @@ function startCareer(player, offer, startYear){
     news: [],
     transfers: [],
     sponsorOffers: [],
+    rumors: [],
     retired: false,
     createdAt: Date.now()
   };
@@ -245,6 +250,7 @@ function initSeason(year){
     transferWindow: false,
     tournament: null,
     awards: [],
+    mediaEvent: null,
     summary: null,
     finished: false,
     nationalMatches: []
@@ -559,7 +565,10 @@ function weeklySocialGrowth(matches){
   addFollowers(base, 0.54);
   p.reputation = clamp(p.reputation + (goals*.08 + assists*.04), 0, 100);
   maybeSponsorOffer();
-  return {instagram:Math.round(base*0.54), tiktok:Math.round(base*0.46)};
+  return {
+    instagram: Math.round(base*.38), tiktok: Math.round(base*.27),
+    youtube: Math.round(base*.22), telegram: Math.round(base*.13), total: base
+  };
 }
 function maybeSponsorOffer(){
   const p = S.player;
@@ -588,7 +597,8 @@ function acceptSponsor(index){
   saveGame();
   return {ok:true, msg:`Подписан контракт с ${offer.name}: +${fmtMoney(offer.bonus)}`};
 }
-const SOCIAL_POST_LIMITS = {instagram:2, tiktok:5};
+const SOCIAL_POST_LIMITS = {instagram:2, tiktok:5, youtube:3, telegram:10};
+const SOCIAL_PLATFORM_NAMES = {instagram:'Instagram', tiktok:'TikTok', youtube:'YouTube', telegram:'Telegram'};
 function socialPostLimit(platform){ return SOCIAL_POST_LIMITS[platform] || 1; }
 function socialPostsThisWeek(platform){
   const p = S.player;
@@ -599,18 +609,19 @@ function socialPostsThisWeek(platform){
 function createSocialPost(platform, type, caption){
   const p = S.player;
   const week = S.season.weekIndex;
-  if (!p.weeklyPosts || p.weeklyPosts.week !== week) p.weeklyPosts = {week, instagram:0, tiktok:0};
+  if (!p.weeklyPosts || p.weeklyPosts.week !== week) p.weeklyPosts = {week, instagram:0, tiktok:0, youtube:0, telegram:0};
   const limit = socialPostLimit(platform);
   if ((p.weeklyPosts[platform] || 0) >= limit){
-    return {ok:false, msg:`Лимит на этой неделе: ${limit} ${platform === 'tiktok' ? 'видео' : 'поста'}. Новая неделя — новый контент.`};
+    const unit = platform === 'tiktok' || platform === 'youtube' ? 'видео' : 'поста';
+    return {ok:false, msg:`Лимит на этой неделе: ${limit} ${unit}. Новая неделя — новый контент.`};
   }
   p.weeklyPosts[platform] = (p.weeklyPosts[platform] || 0) + 1;
   p.lastPost[platform] = week;
   const total = totalFollowers(p);
-  const typeMult = {video:1.45, matchday:1.35, training:.9, lifestyle:1.1, promo:1.2, vacation:1.25}[type] || 1;
-  const gain = Math.round((total*0.006 + 80 + ri(0,180)) * typeMult);
-  if (platform === 'instagram') p.followers.instagram += gain;
-  else p.followers.tiktok += gain;
+  const typeMult = {video:1.45, vlog:1.25, news:1.15, matchday:1.35, training:.9, lifestyle:1.1, promo:1.2, vacation:1.25}[type] || 1;
+  const platformMult = platform === 'youtube' ? 1.25 : platform === 'telegram' ? .8 : 1;
+  const gain = Math.round((total*0.006 + 80 + ri(0,180)) * typeMult * platformMult);
+  p.followers[platform] = (p.followers[platform] || 0) + gain;
   const likes = Math.round(gain * rnd(3.5, 9));
   const comments = ri(3, Math.round(20 + total/5000));
   const post = {
@@ -619,11 +630,12 @@ function createSocialPost(platform, type, caption){
     likes, comments, week,
     seed: platform + type + week + Math.random()
   };
+  p.posts[platform] = p.posts[platform] || [];
   p.posts[platform].unshift(post);
   if (p.posts[platform].length > 24) p.posts[platform].length = 24;
   p.morale = clamp(p.morale + 1.5, 0, 100);
   p.reputation = clamp(p.reputation + .15, 0, 100);
-  addNews(`${platform === 'instagram' ? 'Instagram' : 'TikTok'}: новый пост, +${fmt(gain)} подписчиков.`, 'info');
+  addNews(`${SOCIAL_PLATFORM_NAMES[platform] || platform}: новый пост, +${fmt(gain)} подписчиков.`, 'info');
   saveGame();
   return {ok:true, msg:`Пост опубликован · +${fmt(gain)} подписчиков`, post};
 }
@@ -678,14 +690,19 @@ function normalizeState(){
   const p = S.player;
   p.attributes = p.attributes || {};
   ATTRS.forEach(a => { if (typeof p.attributes[a.id] !== 'number') p.attributes[a.id] = 40; });
-  p.followers = p.followers || {instagram:0, tiktok:0};
+  p.followers = p.followers || {};
+  ['instagram','tiktok','youtube','telegram'].forEach(k => { if (typeof p.followers[k] !== 'number') p.followers[k] = 0; });
   p.sponsors = p.sponsors || [];
   p.assets = p.assets || [];
-  p.posts = p.posts || {instagram:[], tiktok:[]};
-  p.posts.instagram = p.posts.instagram || [];
-  p.posts.tiktok = p.posts.tiktok || [];
-  p.lastPost = p.lastPost || {instagram:-1, tiktok:-1};
-  p.weeklyPosts = p.weeklyPosts || {week:-1, instagram:0, tiktok:0};
+  p.posts = p.posts || {};
+  ['instagram','tiktok','youtube','telegram'].forEach(k => { p.posts[k] = p.posts[k] || []; });
+  p.lastPost = p.lastPost || {};
+  ['instagram','tiktok','youtube','telegram'].forEach(k => { if (typeof p.lastPost[k] !== 'number') p.lastPost[k] = -1; });
+  p.weeklyPosts = p.weeklyPosts || {week:-1, instagram:0, tiktok:0, youtube:0, telegram:0};
+  ['instagram','tiktok','youtube','telegram'].forEach(k => { if (typeof p.weeklyPosts[k] !== 'number') p.weeklyPosts[k] = 0; });
+  p.records = p.records || {seasonGoals:0, seasonAssists:0, seasonRating:0, careerGoals:0, careerAssists:0};
+  p.mediaLog = p.mediaLog || [];
+  S.rumors = S.rumors || [];
   p.stats = p.stats || {season:newStats(), career:newStats(), history:[]};
   p.stats.season = p.stats.season || newStats();
   p.stats.career = p.stats.career || newStats();
@@ -1743,8 +1760,150 @@ function simulateInternational(){
     addNews(`Сборная ${p.country}: ${res.gf}:${res.ga} против ${opp}. ${res.played ? (res.goals ? 'Гол: ' + res.goals + '. ' : '') + 'Оценка ' + res.rating.toFixed(1) : 'Без выхода на поле'}.`, res.gf>=res.ga?'good':'info');
   } else {
     addNews(`Сборная ${p.country} сыграла ${res.gf}:${res.ga} с ${opp}. Игрок не вызван.`, 'info');
+    if (nationalSelectionChance() > .3 && Math.random() < .35){
+      addNews(`СМИ: тренер сборной ${p.country} следит за ${playerFullName(p)}.`, 'info');
+    }
   }
   return res;
+}
+
+/* ============================================================
+   MEDIA / INTERVIEWS / RUMOURS
+   ============================================================ */
+function mediaEvent(type, title, text, options, source){
+  return {id:Date.now()+ri(0,9999), type, title, text, source:source||'СМИ', options};
+}
+function mediaOption(label, reply, effect){
+  return {label, reply:reply||'', effect:effect||{}};
+}
+function interviewMediaEvent(last){
+  const win = last.gf > last.ga, draw = last.gf === last.ga;
+  const result = win ? 'победу' : draw ? 'ничью' : 'поражение';
+  return mediaEvent('interview', 'Интервью после матча',
+    `Журналисты просят прокомментировать ${result} в матче с ${last.opponent} (${last.gf}:${last.ga}).`,
+    [
+      mediaOption('Поблагодарить команду','«Это заслуга всей команды и тренера».',{trust:4,morale:3,followers:800,reputation:.2}),
+      mediaOption('Заявить об амбициях','«Я хочу выигрывать всё. Личные цели — часть пути».',{reputation:1,followers:3500,trust:-2}),
+      mediaOption('Ответить критикам','«Пусть говорят. Я отвечаю на поле».',{reputation:.5,followers:5000,trust:-4,morale:1})
+    ], 'Пресса');
+}
+function pressMediaEvent(oppName){
+  return mediaEvent('press', 'Пресс-конференция',
+    `Впереди важный матч${oppName && oppName !== 'важный матч' ? ' с ' + oppName : ''}. Журналисты спрашивают о настрое команды.`,
+    [
+      mediaOption('Говорить о команде','«Мы готовимся как единый коллектив».',{trust:3,morale:2,reputation:.1}),
+      mediaOption('Пообещать победу','«Мы выйдем и победим».',{followers:3000,reputation:1,trust:-1}),
+      mediaOption('Уйти от ответа','«Всё покажет игра».',{reputation:.2})
+    ], 'Пресс-конференция');
+}
+function conflictMediaEvent(){
+  const p = S.player;
+  return mediaEvent('conflict', 'Конфликт с тренером',
+    `Тренер недоволен твоей игрой и поведением. Доверие: ${Math.round(p.trust)}/100.`,
+    [
+      mediaOption('Извиниться и работать','«Я всё понял. Буду доказывать на тренировках».',{trust:9,morale:2}),
+      mediaOption('Отстоять позицию','«Я вижу игру иначе».',{trust:-5,reputation:1,followers:1500,morale:-1}),
+      mediaOption('Попросить трансфер','«Если так — мне лучше уйти».',{trust:-12,morale:-5,transferRequested:true})
+    ], 'Клуб');
+}
+function fansMediaEvent(last){
+  const win = last.gf > last.ga;
+  return mediaEvent('fans', 'Реакция фанатов',
+    win ? 'После крупной победы фанаты ждут твоей реакции.' : 'После поражения фанаты недовольны игрой команды.',
+    [
+      mediaOption('Поблагодарить болельщиков','«Вы — наша сила».',{followers:2500,morale:3}),
+      mediaOption('Призвать к терпению','«Нужно время».',{trust:2,morale:1}),
+      mediaOption('Не обращать внимания','«Я не читаю комментарии».',{followers:-1200,morale:-2})
+    ], 'Фанаты');
+}
+function scandalMediaEvent(){
+  return mediaEvent('scandal', 'Скандал в прессе',
+    'Таблоиды пишут о твоей вечеринке после матча. Репутация под ударом.',
+    [
+      mediaOption('Публично извиниться','«Это была ошибка, я сделаю выводы».',{reputation:-1,followers:1000,trust:1}),
+      mediaOption('Отрицать всё','«Это ложь».',{reputation:-3,followers:3500,trust:-2}),
+      mediaOption('Судиться с изданием','«Мои юристы разберутся».',{reputation:1,followers:2000,money:-50000})
+    ], 'Таблоид');
+}
+function nextOpponentForBigMatch(){
+  if (!S || !S.season || !S.season.calendar) return null;
+  const cal = S.season.calendar[S.season.weekIndex];
+  if (!cal) return null;
+  if (cal.ucl || cal.cup) return 'важный матч';
+  const L = S.season.league;
+  if (!L) return null;
+  const fixtures = L.fixtures[L.round];
+  if (!fixtures) return null;
+  const tie = fixtures.find(([h,a]) => h === S.player.clubId || a === S.player.clubId);
+  if (!tie) return null;
+  const opp = CLUB_BY_ID[tie[0] === S.player.clubId ? tie[1] : tie[0]];
+  const club = currentClub();
+  return opp && club && opp.prestige >= club.prestige + 6 ? opp.name : null;
+}
+function maybeCreateMediaEvent(summary){
+  if (!S || !S.season || S.season.phase !== 'season') return null;
+  if (S.season.mediaEvent) return S.season.mediaEvent;
+  const p = S.player;
+  const played = (summary.matches || []).filter(m => m && m.played);
+  const last = played[0] || null;
+  const r = Math.random();
+  const big = nextOpponentForBigMatch();
+  let event = null;
+  if (p.trust < 30 && r < .18) event = conflictMediaEvent();
+  else if (p.trust < 45 && r < .08) event = conflictMediaEvent();
+  else if (last && (last.rating >= 8 || last.rating <= 5.5) && r < .38) event = interviewMediaEvent(last);
+  else if (last && r < .20) event = interviewMediaEvent(last);
+  else if (big && r < .28) event = pressMediaEvent(big);
+  else if (last && Math.abs(last.gf - last.ga) >= 2 && r < .28) event = fansMediaEvent(last);
+  else if (p.reputation >= 55 && r < .10) event = scandalMediaEvent();
+  if (event){
+    S.season.mediaEvent = event;
+    addNews(`СМИ: ${event.title.toLowerCase()} — ждут твоей реакции.`, 'info');
+  }
+  return event;
+}
+function resolveMediaEvent(index){
+  if (!S || !S.season || !S.season.mediaEvent) return;
+  const event = S.season.mediaEvent;
+  const opt = event.options[index];
+  if (!opt) return;
+  const p = S.player, e = opt.effect || {};
+  p.morale = clamp(p.morale + (e.morale || 0), 0, 100);
+  p.trust = clamp(p.trust + (e.trust || 0), 0, 100);
+  p.reputation = clamp(p.reputation + (e.reputation || 0), 0, 100);
+  if (e.followers > 0) addFollowers(e.followers, .5);
+  else if (e.followers < 0){
+    const f = p.followers, n = Math.abs(e.followers);
+    f.instagram = Math.max(0, (f.instagram || 0) - Math.round(n*.38));
+    f.tiktok = Math.max(0, (f.tiktok || 0) - Math.round(n*.27));
+    f.youtube = Math.max(0, (f.youtube || 0) - Math.round(n*.22));
+    f.telegram = Math.max(0, (f.telegram || 0) - Math.round(n*.13));
+  }
+  if (e.money) p.money += e.money;
+  if (e.transferRequested) p.transferRequested = true;
+  addNews(`${event.title}: ${opt.label}.${opt.reply ? ' ' + opt.reply : ''}`, 'info');
+  p.mediaLog = p.mediaLog || [];
+  p.mediaLog.unshift({season:S.season.year, week:S.season.weekIndex, type:event.type, title:event.title, choice:opt.label, text:opt.reply || ''});
+  if (p.mediaLog.length > 40) p.mediaLog.length = 40;
+  S.season.mediaEvent = null;
+  saveGame();
+  if (window._weeklySummaryOpen && window._weeklySummaryData) showWeeklySummary(window._weeklySummaryData, pendingSeasonSummary);
+  else render();
+}
+function maybeTransferRumor(){
+  if (!S || !S.season || !isTransferWindow() || !S.player.clubId) return;
+  if (Math.random() > .18) return;
+  const club = currentClub();
+  if (!club) return;
+  const pool = CLUBS.filter(c => c.id !== club.id && c.prestige >= club.prestige - 3 && c.prestige <= club.prestige + 12);
+  if (!pool.length) return;
+  const c = pick(pool);
+  S.rumors = S.rumors || [];
+  if (S.rumors.some(r => r.clubId === c.id && r.season === S.season.year)) return;
+  const text = `СМИ: ${c.name} интересуется ${playerFullName(S.player)}.`;
+  S.rumors.unshift({clubId:c.id, club:c.name, season:S.season.year, week:S.season.weekIndex, text});
+  if (S.rumors.length > 12) S.rumors.length = 12;
+  addNews(text, 'info');
 }
 
 /* ============================================================
@@ -1809,6 +1968,11 @@ function advanceWeek(){
   S.player.overall = calcOverall(S.player.attributes, S.player.position);
   summary.finance = weeklyFinances();
   summary.followers = weeklySocialGrowth(summary.matches);
+  const playedNow = summary.matches.find(m => m && m.played);
+  if (playedNow && playedNow.rating){
+    if (playedNow.rating >= 8) addNews(`СМИ: ${playerFullName(S.player)} — лучший игрок матча (${playedNow.rating.toFixed(1)}).`, 'good');
+    else if (playedNow.rating <= 5.5) addNews(`СМИ: ${playerFullName(S.player)} раскритикован за игру (${playedNow.rating.toFixed(1)}).`, 'bad');
+  }
   if (isTransferWindow() && Math.random() < .35 && S.season.offers.length < 4){
     const before = S.season.offers.length;
     generateTransferOffers(1);
@@ -1820,9 +1984,13 @@ function advanceWeek(){
   if (S.season.weekIndex >= S.season.calendar.length){
     summary.seasonEnded = true;
     endSeason();
-  } else if (!isTransferWindow() && S.season.offers.length){
-    S.season.offers = [];
-    addNews('Трансферное окно закрылось. Непринятые предложения сняты.', 'info');
+  } else {
+    maybeCreateMediaEvent(summary);
+    maybeTransferRumor();
+    if (!isTransferWindow() && S.season.offers.length){
+      S.season.offers = [];
+      addNews('Трансферное окно закрылось. Непринятые предложения сняты.', 'info');
+    }
   }
   saveGame();
   return {summary, seasonEnded: summary.seasonEnded, seasonSummary: S.season.summary};
@@ -1861,6 +2029,7 @@ function endSeason(){
 
   const awards = computeAwards({pos, champion, cupWinnerId, uclWinnerId, national, clubId: seasonClubId});
   S.season.awards = awards;
+  const newRecords = updateSeasonRecords();
 
   const st = p.stats.season;
   p.stats.history.push({
@@ -1900,6 +2069,7 @@ function endSeason(){
     uclWinner: uclWinnerId ? CLUB_BY_ID[uclWinnerId].name : '—',
     national,
     awards,
+    records: newRecords,
     trophies: p.trophies.filter(t => t.season === S.season.year),
     stats: {...st}
   };
@@ -2042,8 +2212,8 @@ function computeAwards(ctx){
     awards.push(`Золотой мяч — ${topStar.name}`);
   }
   if (p.age <= 21 && avg >= 7.0 && (st.goals >= 10 || st.assists >= 8 || playerScore > 90)){
-    addAward('Golden Boy');
-    awards.push('Golden Boy');
+    addAward(`Лучший молодой игрок (Golden Boy) ${seasonText}`);
+    awards.push('Лучший молодой игрок');
   }
   const topGoals = Math.max(...stars.map(s => s.goals), 0);
   if (st.goals >= topGoals){
@@ -2062,15 +2232,36 @@ function computeAwards(ctx){
     addAward(`Лучший бомбардир Лиги чемпионов ${seasonText}`);
     awards.push('Лучший бомбардир ЛЧ');
   }
+  if (st.leagueAssists >= ri(12,20) && league){
+    addAward(`Лучший ассистент лиги (${league.name}) ${seasonText}`);
+    awards.push('Лучший ассистент лиги');
+  }
   if (avg >= 7.3 && st.apps >= 15){
-    addAward('Команда сезона');
-    awards.push('Команда сезона');
+    addAward('Команда года');
+    awards.push('Команда года');
+  }
+  if (avg >= 7.35 && st.apps >= 15 && (ctx.pos <= 3 || uclWin || natWin)){
+    addAward(`Игрок года ${seasonText}`);
+    awards.push('Игрок года');
   }
   if (avg >= 7.5 && ctx.pos <= 5 && league){
     addAward(`MVP лиги (${league.name}) ${seasonText}`);
     awards.push('MVP лиги');
   }
   return awards;
+}
+function updateSeasonRecords(){
+  const p = S.player, st = p.stats.season, avg = avgRating(st);
+  p.records = p.records || {seasonGoals:0, seasonAssists:0, seasonRating:0, careerGoals:0, careerAssists:0};
+  const rec = p.records;
+  const lines = [];
+  if (st.goals > (rec.seasonGoals || 0)){ rec.seasonGoals = st.goals; lines.push(`голов за сезон — ${st.goals}`); }
+  if (st.assists > (rec.seasonAssists || 0)){ rec.seasonAssists = st.assists; lines.push(`ассистов за сезон — ${st.assists}`); }
+  if (avg && avg > (rec.seasonRating || 0)){ rec.seasonRating = Math.round(avg*100)/100; lines.push(`средняя оценка — ${avg.toFixed(2)}`); }
+  if (p.stats.career.goals > (rec.careerGoals || 0)){ rec.careerGoals = p.stats.career.goals; lines.push(`голов за карьеру — ${p.stats.career.goals}`); }
+  if (p.stats.career.assists > (rec.careerAssists || 0)){ rec.careerAssists = p.stats.career.assists; lines.push(`ассистов за карьеру — ${p.stats.career.assists}`); }
+  if (lines.length) addNews(`Личные рекорды: ${lines.join(' · ')}.`, 'good');
+  return lines;
 }
 function startNewSeason(mode){
   if (!S || S.player.retired) return {ok:false, msg:'Карьера завершена'};

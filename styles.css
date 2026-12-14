@@ -295,6 +295,13 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .news-item:last-child{border-bottom:none}
 .news-dot{width:6px;height:6px;border-radius:50%;background:linear-gradient(135deg,#34d399,#fbbf24);flex:0 0 auto;margin-top:6px}
 .news-time{font-size:9.5px;color:#6f847a;margin-top:2px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+.media-event{border-color:rgba(251,191,36,.18);background:linear-gradient(180deg,rgba(251,191,36,.04),rgba(255,255,255,.015))}
+.media-text{margin:0 0 10px;font-size:12.5px;line-height:1.6;color:#c5d8cf}
+.media-options{display:flex;flex-direction:column;gap:7px}
+.media-option{display:flex;flex-direction:column;gap:3px;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.03);color:#e5efe9;cursor:pointer;transition:.15s;font-family:inherit}
+.media-option:hover{background:rgba(16,185,129,.10);border-color:rgba(52,211,153,.25);transform:translateY(-1px)}
+.media-option b{font-size:12px;font-weight:800}
+.media-option span{font-size:10.5px;color:#8fa79a;line-height:1.45}
 
 /* offseason */
 .offseason-banner{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px 20px;border-radius:18px;border:1px solid rgba(251,191,36,.3);background:linear-gradient(100deg,rgba(251,191,36,.13),rgba(16,185,129,.05));margin-bottom:16px}
@@ -433,8 +440,41 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .social-tab .dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
 .social-tab .dot.ig{background:linear-gradient(135deg,#feda75,#d62976,#4f5bd5)}
 .social-tab .dot.tt{background:linear-gradient(135deg,#25f4ee,#fe2c55)}
-.social-tab .dot.ig{background:linear-gradient(135deg,#feda75,#d62976,#4f5bd5)}
-.social-tab .dot.tt{background:linear-gradient(135deg,#25f4ee,#fe2c55)}
+.yt-profile{border-radius:22px;border:1px solid rgba(239,68,68,.16);background:linear-gradient(160deg,#1b0b0b,#120c0c 45%,#0d0b0b);overflow:hidden}
+.yt-banner{height:96px;background:linear-gradient(120deg,#7f1d1d,#dc2626 45%,#111827)}
+.yt-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;padding:0 18px 16px;margin-top:-34px;position:relative}
+.yt-avatar{width:80px;height:80px;border-radius:50%;overflow:hidden;border:4px solid #120c0c;background:#0b1711;flex:0 0 auto}
+.yt-info{flex:1;min-width:200px;padding-top:36px}
+.yt-info h2{margin:0;font-family:var(--font-display);font-size:24px}
+.yt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;padding:0 18px 18px}
+.yt-card{border-radius:12px;overflow:hidden;padding:10px;cursor:pointer;border:1px solid rgba(255,255,255,.07)}
+.yt-thumb{aspect-ratio:16/9;border-radius:9px;background:rgba(0,0,0,.28);display:grid;place-items:center;font-size:26px;margin-bottom:8px;color:#fff}
+.yt-card-title{font-size:12px;font-weight:700;line-height:1.4;margin-bottom:4px}
+.tg-profile{border-radius:22px;border:1px solid rgba(56,189,248,.16);background:linear-gradient(160deg,#0b1b2b,#08131d 50%,#070d12);padding:20px}
+.tg-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.tg-avatar{width:64px;height:64px;border-radius:50%;overflow:hidden;background:#0b1711;border:2px solid rgba(56,189,248,.3);flex:0 0 auto}
+.tg-info{flex:1;min-width:200px}
+.tg-info h2{margin:0;font-family:var(--font-display);font-size:22px}
+.tg-feed{display:flex;flex-direction:column;gap:8px}
+.tg-post{padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06)}
+.tg-post-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11px}
+.tg-post-text{font-size:13px;line-height:1.55;white-space:pre-wrap}
+.tg-post-stats{margin-top:8px}
+.wiki-page{background:#f8f9fa;color:#202122;border-radius:14px;padding:26px;font-family:Georgia,'Times New Roman',serif;line-height:1.65;box-shadow:0 10px 40px rgba(0,0,0,.3);overflow:hidden}
+.wiki-title-row{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid #a2a9b1;padding-bottom:6px;margin-bottom:14px;gap:10px}
+.wiki-title-row h1{margin:0;font-size:30px;font-weight:400;line-height:1.2}
+.wiki-lang{font-family:system-ui,sans-serif;font-size:10px;color:#54595d;text-transform:uppercase;letter-spacing:.12em;white-space:nowrap}
+.wiki-infobox{float:right;width:250px;margin:0 0 14px 18px;border:1px solid #a2a9b1;background:#fff;padding:10px;font-family:system-ui,sans-serif;font-size:11px;border-radius:4px}
+.wiki-avatar{width:100%;aspect-ratio:1;background:#eaecf0;border-radius:4px;overflow:hidden;margin-bottom:8px}
+.wiki-row{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid #eaecf0}
+.wiki-row span{color:#54595d}
+.wiki-page h2{font-size:19px;font-weight:400;border-bottom:1px solid #a2a9b1;padding-bottom:4px;margin:18px 0 8px}
+.wiki-lead{font-size:13.5px}
+.wiki-table{width:100%;border-collapse:collapse;font-family:system-ui,sans-serif;font-size:11px;margin:6px 0 14px}
+.wiki-table th,.wiki-table td{border:1px solid #a2a9b1;padding:5px 7px;text-align:left}
+.wiki-table th{background:#eaecf0}
+.wiki-list{font-size:13px;padding-left:20px}
+@media (max-width:640px){.wiki-infobox{float:none;width:auto;margin:0 0 14px}}
 .ig-profile{border-radius:22px;border:1px solid rgba(255,255,255,.08);background:linear-gradient(160deg,#24112b,#140d18 45%,#0d0b0f);padding:26px;overflow:hidden}
 .ig-top{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-bottom:18px}
 .ig-avatar-ring{padding:3px;border-radius:50%;background:conic-gradient(from 0deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5,#feda75);flex:0 0 auto}
