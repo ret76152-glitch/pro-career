@@ -113,7 +113,7 @@ function statBar(label, value, color){
   return `<div class="mini-bar-row"><span>${label}</span><div class="mini-bar"><i class="${color}" style="width:${clamp(value,0,100)}%"></i></div><b>${Math.round(value)}</b></div>`;
 }
 function compLabel(comp){
-  return {league:'Лига', cup:'Кубок', ucl:'Лига чемпионов', national:'Сборная', friendly:'Товарищеский', cwc:'Клубный ЧМ', uefa:'Кубок УЕФА', intercontinental:'Межконтинентальный'}[comp] || comp;
+  return {league:'Лига', cup:'Кубок', ucl:'Лига чемпионов', uel:'Лига Европы', uecl:'Лига конференций', uefa:'Лига Европы', national:'Сборная', friendly:'Товарищеский', cwc:'Клубный ЧМ', intercontinental:'Межконтинентальный'}[comp] || comp;
 }
 function roleLabel(status){
   return {academy:'Академия', rotation:'Ротация', starter:'Основа', star:'Звезда'}[status] || 'Ротация';
@@ -346,6 +346,7 @@ function go(v){
 }
 function render(){
   if (!S) return;
+  if (S.coach){ renderCoachCareer(); return; }
   if (S.player.retired){ renderRetirement(); return; }
   renderTopbar();
   document.querySelectorAll('.nav-item[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === view));
@@ -596,6 +597,8 @@ function renderOffseasonHub(host){
             <div class="summary-row"><span>Чемпион лиги</span><b>${esc(summary.champion)}</b></div>
             <div class="summary-row"><span>Кубок страны</span><b>${esc(summary.cupWinner)}</b></div>
             <div class="summary-row"><span>Лига чемпионов</span><b>${esc(summary.uclWinner)}</b></div>
+            ${summary.uelWinner && summary.uelWinner !== '—' ? `<div class="summary-row"><span>Лига Европы</span><b>${esc(summary.uelWinner)}</b></div>` : ''}
+            ${summary.ueclWinner && summary.ueclWinner !== '—' ? `<div class="summary-row"><span>Лига конференций</span><b>${esc(summary.ueclWinner)}</b></div>` : ''}
           </div>
           ${summary.trophies.length ? `<div class="panel-head"><h3>Трофеи</h3></div><div class="trophy-grid">${summary.trophies.map(t=>`<div class="trophy-card"><span class="trophy-icon">🏆</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('')}</div>` : ''}
           ${summary.awards.length ? `<div class="award-list" style="margin-top:12px">${summary.awards.map(a=>`<div class="award-row"><span>🏅</span><b>${esc(a)}</b></div>`).join('')}</div>` : ''}
@@ -689,6 +692,25 @@ function renderCareerStrip(){
     <div><span>Задание тренера</span><b>${p.coachTask ? Math.min(p.coachTask.progress, p.coachTask.target) + '/' + p.coachTask.target : '—'}</b></div>
   </div>`;
 }
+function renderEuroStrip(){
+  if (!S || !S.season) return '';
+  const U = S.season.ucl, EL = S.season.uefa, CL = S.season.uecl;
+  const uclPos = U && U.teams && U.teams.includes(S.player.clubId)
+    ? Math.max(1, sortedTable({table:U.table}).findIndex(r => r.clubId === S.player.clubId) + 1) : null;
+  const card = (title, T, tab, meta) => {
+    const inTour = T && T.teams && T.teams.includes(S.player.clubId);
+    return `<button class="euro-card" onclick="uiState.matchTab='${tab}';go('matches')" style="text-align:left;cursor:pointer">
+      <span class="ec-name">${title}</span>
+      <b class="ec-status">${T ? (T.winner ? esc(CLUB_BY_ID[T.winner].name) : inTour ? 'в игре' : 'вне турнира') : '—'}</b>
+      <span class="ec-meta">${meta || (T && T.winner ? 'победитель' : T ? `раунд ${Math.min(T.round + 1, T.totalRounds)} из ${T.totalRounds}` : 'не проводится')}</span>
+    </button>`;
+  };
+  return `<div class="euro-summary">
+    ${card('Лига чемпионов', U, 'ucl', U && U.winner ? 'победитель' : uclPos ? `${uclPos}-е место · тур ${Math.min(U.round + 1, U.fixtures.length)}` : 'общий этап')}
+    ${card('Лига Европы', EL, 'uefa', EL && EL.winner ? 'победитель' : EL && EL.playerClubId && EL.teams.includes(EL.playerClubId) ? 'плей-офф' : 'кубок')}
+    ${card('Лига конференций', CL, 'uecl', CL && CL.winner ? 'победитель' : CL && CL.playerClubId && CL.teams.includes(CL.playerClubId) ? 'плей-офф' : 'кубок')}
+  </div>`;
+}
 function renderHub(host){
   if (S.season.phase === 'offseason'){ renderOffseasonHub(host); return; }
   const p = S.player;
@@ -703,6 +725,7 @@ function renderHub(host){
   host.innerHTML = `
     ${renderPlayerHero()}
     ${renderCareerStrip()}
+    ${renderEuroStrip()}
     ${renderNextMatch()}
     ${S.season.mediaEvent ? mediaEventHTML(S.season.mediaEvent) : ''}
     <div class="stats-row">
@@ -1056,13 +1079,14 @@ function fixtureDate(roundNo){
 function renderMatches(host){
   const tabs = [['fixtures','Календарь'],['table','Таблица'],['leaders','Лидеры'],['news','Новости'],['cup','Кубок'],['ucl','Лига чемпионов']];
   if (S.season.cwc) tabs.push(['cwc', 'Клубный ЧМ']);
-  if (S.season.uefa) tabs.push(['uefa', 'Кубок УЕФА']);
+  if (S.season.uefa) tabs.push(['uefa', 'Лига Европы']);
+  if (S.season.uecl) tabs.push(['uecl', 'Лига конференций']);
   if (S.season.intercontinental) tabs.push(['inter', 'Межконтинентальный']);
   tabs.push(['tour','Тур'],['log','Мои матчи']);
   host.innerHTML = `
     <div class="page-head"><div><h2>Матчи</h2><p>Результаты, турнирные таблицы и полная статистика игрока. Матчи симулируются автоматически.</p></div></div>
     <div class="tabs">${tabs.map(([id,label])=>`<button class="tab ${uiState.matchTab===id?'active':''}" onclick="setMatchTab('${id}')">${label}</button>`).join('')}</div>
-    <div id="match-body">${uiState.matchTab==='table'?matchesTable():uiState.matchTab==='leaders'?matchesLeaders():uiState.matchTab==='news'?matchesNews():uiState.matchTab==='cup'?matchesCup():uiState.matchTab==='ucl'?matchesUCL():uiState.matchTab==='cwc'?matchesCWC():uiState.matchTab==='uefa'?matchesUEFA():uiState.matchTab==='inter'?matchesIntercontinental():uiState.matchTab==='tour'?matchesTour():uiState.matchTab==='log'?matchesLog():matchesFixtures()}</div>`;
+    <div id="match-body">${uiState.matchTab==='table'?matchesTable():uiState.matchTab==='leaders'?matchesLeaders():uiState.matchTab==='news'?matchesNews():uiState.matchTab==='cup'?matchesCup():uiState.matchTab==='ucl'?matchesUCL():uiState.matchTab==='cwc'?matchesCWC():uiState.matchTab==='uefa'?matchesUEL():uiState.matchTab==='uecl'?matchesUECL():uiState.matchTab==='inter'?matchesIntercontinental():uiState.matchTab==='tour'?matchesTour():uiState.matchTab==='log'?matchesLog():matchesFixtures()}</div>`;
 }
 function matchesFixtures(){
   const L = S.season.league;
@@ -1189,10 +1213,23 @@ function matchesCWC(){
   if (!T) return '<div class="empty-state">Клубный чемпионат мира в этом сезоне не проводится.</div>';
   return `<section class="panel"><div class="panel-head"><h3>Клубный чемпионат мира</h3><span class="muted">${T.winner ? 'победитель: ' + esc(CLUB_BY_ID[T.winner].name) : 'раунд ' + (T.round + 1) + ' из ' + T.totalRounds}</span></div>${knockoutBracketHTML(T)}${tournamentDetailsButtons(T, 'cwc')}</section>`;
 }
-function matchesUEFA(){
-  const T = S.season.uefa;
-  if (!T) return '<div class="empty-state">Кубок УЕФА в этом сезоне не проводится.</div>';
-  return `<section class="panel"><div class="panel-head"><h3>Кубок УЕФА</h3><span class="muted">${T.winner ? 'победитель: ' + esc(CLUB_BY_ID[T.winner].name) : 'раунд ' + (T.round + 1) + ' из ' + T.totalRounds}</span></div>${knockoutBracketHTML(T)}${tournamentDetailsButtons(T, 'uefa')}</section>`;
+function matchesUEL(){
+  return matchesEuropeanKnockout(S.season.uefa, 'Лига Европы', 'uefa');
+}
+function matchesUECL(){
+  return matchesEuropeanKnockout(S.season.uecl, 'Лига конференций', 'uecl');
+}
+function matchesEuropeanKnockout(T, title, kind){
+  if (!T) return `<div class="empty-state">${title} в этом сезоне не проводится.</div>`;
+  const status = T.winner
+    ? 'победитель: ' + esc(CLUB_BY_ID[T.winner].name)
+    : `раунд ${T.round + 1} из ${T.totalRounds}`;
+  const inTour = T.playerClubId && T.teams && T.teams.includes(T.playerClubId);
+  return `<section class="panel">
+    <div class="panel-head"><h3>${title}</h3><span class="muted">${status}${inTour ? ' · твой клуб в игре' : ''}</span></div>
+    ${knockoutBracketHTML(T)}
+    ${tournamentDetailsButtons(T, kind)}
+  </section>`;
 }
 function matchesIntercontinental(){
   const I = S.season.intercontinental;
@@ -1204,7 +1241,7 @@ function matchesIntercontinental(){
   </section>`;
 }
 function openTournamentDetail(kind, idx){
-  const T = kind === 'cwc' ? S.season.cwc : kind === 'uefa' ? S.season.uefa : null;
+  const T = kind === 'cwc' ? S.season.cwc : (kind === 'uefa' || kind === 'uel') ? S.season.uefa : kind === 'uecl' ? S.season.uecl : null;
   const d = T && T.details ? T.details[idx] : null;
   if (!d){ toast('Детали матча недоступны', 'bad'); return; }
   openMatchViewer(d);
@@ -2136,7 +2173,7 @@ function renderCareer(host){
       <section class="panel"><div class="panel-head"><h3>По сезонам</h3><span class="muted">${p.stats.history.length} сезонов</span></div>${seasonHistoryRows()}</section>
       <div style="display:flex;flex-direction:column;gap:14px">
         <section class="panel"><div class="panel-head"><h3>Трофеи</h3><span class="muted">${p.trophies.length}</span></div>
-          ${p.trophies.length ? `<div class="trophy-grid">${p.trophies.slice().reverse().map(t=>`<div class="trophy-card"><span class="trophy-icon">${t.type==='ucl'?'🏆':t.type==='cwc'?'🌍':t.type==='intercontinental'?'🌐':t.type==='uefa'?'🏆':t.type==='world'?'🌍':t.type==='euro'?'🇪🇺':t.type==='league'?'🥇':'🏅'}</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Трофеев пока нет.</div>'}
+          ${p.trophies.length ? `<div class="trophy-grid">${p.trophies.slice().reverse().map(t=>`<div class="trophy-card"><span class="trophy-icon">${t.type==='ucl'?'🏆':t.type==='cwc'?'🌍':t.type==='intercontinental'?'🌐':(t.type==='uefa'||t.type==='uel')?'🏆':t.type==='uecl'?'🥉':t.type==='world'?'🌍':t.type==='euro'?'🇪🇺':t.type==='league'?'🥇':'🏅'}</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Трофеев пока нет.</div>'}
         </section>
         <section class="panel"><div class="panel-head"><h3>Награды</h3><span class="muted">${p.awards.length}</span></div>
           ${p.awards.length ? `<div class="award-list">${p.awards.slice().reverse().map(a=>`<div class="award-row"><span>🏅</span><b>${esc(a.name)}</b><span>${a.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Наград пока нет.</div>'}
@@ -2175,6 +2212,8 @@ function retirePlayer(){ handleRetire(); }
    ============================================================ */
 function renderRetirement(){
   if (!S) return;
+  const coachEl = document.getElementById('coach-career');
+  if (coachEl) coachEl.classList.add('hidden');
   let el = document.getElementById('retirement');
   if (!el){
     el = document.createElement('div');
@@ -2210,7 +2249,7 @@ function renderRetirement(){
     </div>
     <div class="two-col">
       <section class="panel"><div class="panel-head"><h3>Трофеи</h3><span class="muted">${p.trophies.length}</span></div>
-        ${p.trophies.length ? `<div class="trophy-grid">${p.trophies.map(t=>`<div class="trophy-card"><span class="trophy-icon">${t.type==='ucl'?'🏆':t.type==='cwc'?'🌍':t.type==='intercontinental'?'🌐':t.type==='uefa'?'🏆':t.type==='world'?'🌍':t.type==='euro'?'🇪🇺':t.type==='league'?'🥇':'🏅'}</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Без трофеев, но с опытом.</div>'}
+        ${p.trophies.length ? `<div class="trophy-grid">${p.trophies.map(t=>`<div class="trophy-card"><span class="trophy-icon">${t.type==='ucl'?'🏆':t.type==='cwc'?'🌍':t.type==='intercontinental'?'🌐':(t.type==='uefa'||t.type==='uel')?'🏆':t.type==='uecl'?'🥉':t.type==='world'?'🌍':t.type==='euro'?'🇪🇺':t.type==='league'?'🥇':'🏅'}</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Без трофеев, но с опытом.</div>'}
       </section>
       <section class="panel"><div class="panel-head"><h3>Награды</h3><span class="muted">${p.awards.length}</span></div>
         ${p.awards.length ? `<div class="award-list">${p.awards.map(a=>`<div class="award-row"><span>🏅</span><b>${esc(a.name)}</b><span>${a.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Индивидуальных наград нет.</div>'}
@@ -2233,12 +2272,15 @@ function renderRetirement(){
             <div class="summary-row"><span>Трофеи</span><b>${p.postCareer.trophies||0}</b></div>
             <div class="summary-row"><span>Репутация</span><b>+${p.postCareer.reputation||0}</b></div>
           </div>
-          <button class="btn gold" style="margin-top:12px" onclick="simulatePostCareerUI()">Прожить сезон →</button>
+          ${p.postCareer.role === 'coach' && !S.coach
+            ? `<button class="btn gold" style="margin-top:12px" onclick="openCoachClubChoice()">Выбрать клуб и начать тренерскую карьеру →</button>`
+            : `<button class="btn gold" style="margin-top:12px" onclick="simulatePostCareerUI()">Прожить сезон →</button>`}
           ${(p.postCareer.seasons||[]).length ? `<div class="news-list" style="margin-top:12px">${p.postCareer.seasons.slice(-6).reverse().map(s=>`<div class="news-item"><span class="news-dot"></span><div>${esc(s.line)}<div class="news-time">+${fmtMoney(s.income)}</div></div></div>`).join('')}</div>` : ''}`
         : `<div class="pick-grid">${Object.entries(POST_CAREER).map(([id,o])=>`<button class="pick-card" onclick="selectPostCareer('${id}')"><span>${o.icon}</span><b>${esc(o.title)}</b><small>${esc(o.desc)}</small></button>`).join('')}</div>`}
     </section>
-    <div style="display:flex;gap:10px;justify-content:center;margin:24px 0 10px;flex-wrap:wrap">
-      <button class="btn gold" style="padding:14px 28px;font-size:15px;border-radius:15px" onclick="newCareer()">Начать новую карьеру</button>
+    <div style="display:flex;gap:8px;justify-content:center;margin:24px 0 10px;flex-wrap:wrap">
+      <button class="btn" onclick="openCoachClubChoice()">🎓 Стать тренером</button>
+      <button class="btn gold" onclick="newCareer()">Начать новую карьеру</button>
     </div>
   </div>`;
   el.classList.remove('hidden');
@@ -2249,6 +2291,7 @@ function renderRetirement(){
   window.scrollTo({top:0, behavior:'smooth'});
 }
 function selectPostCareer(role){
+  if (role === 'coach'){ openCoachClubChoice(); return; }
   const res = choosePostCareer(role);
   toast(res.msg, res.ok ? 'good' : 'bad');
   renderRetirement();
@@ -2256,6 +2299,154 @@ function selectPostCareer(role){
 function simulatePostCareerUI(){
   const res = simulatePostCareerSeason();
   toast(res.msg, res.ok ? 'good' : 'bad');
+  renderRetirement();
+}
+
+/* ============================================================
+   COACH CAREER UI
+   ============================================================ */
+function openCoachClubChoice(){
+  const pool = coachClubCandidates();
+  if (!pool.length){ toast('Нет доступных клубов', 'bad'); return; }
+  const picks = pool.length <= 6 ? pool : [...pool.slice(0, 3), ...pool.slice(-3)];
+  openModal(`<div class="modal-head"><div><div class="kicker">Тренерская карьера</div><h3>Выбери первый клуб</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
+    <p class="muted small" style="margin-bottom:10px;line-height:1.55">Начни в клубе с невысоким престижем. Результаты, тактика и трансферные предложения зависят от твоей работы.</p>
+    <div class="market-list">${picks.map(c => `<div class="market-row">
+      ${clubBadge(c,30)}
+      <div class="market-club"><b>${esc(c.name)}</b><span>${esc(c.leagueName)} · ${'★'.repeat(clamp(Math.round(c.prestige/20),1,5))}</span></div>
+      <div class="market-interest"><span>престиж</span><b>${c.prestige}</b></div>
+      <div class="market-action"><button class="btn small" onclick="startCoachCareerUI('${c.id}')">Возглавить</button></div>
+    </div>`).join('')}</div>`);
+}
+function startCoachCareerUI(clubId){
+  const res = startCoachCareer(clubId);
+  if (!res.ok){ toast(res.msg, 'bad'); return; }
+  closeModal();
+  renderCoachCareer();
+  toast(`Ты — главный тренер ${res.club.name}!`, 'good');
+}
+function coachPosition(){
+  if (!S || !S.coach) return 0;
+  const table = sortedTable({table:S.coach.league.table});
+  return Math.max(1, table.findIndex(r => r.clubId === S.coach.clubId) + 1);
+}
+function coachTableHTML(){
+  const c = S.coach;
+  const table = sortedTable({table:c.league.table});
+  const rows = table.map((r,i) => `<tr class="${r.clubId===c.clubId?'me':''}"><td>${i+1}</td><td class="club">${esc(r.club.name)}</td><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf}</td><td>${r.ga}</td><td class="pts">${r.pts}</td></tr>`).join('');
+  return `<div class="coach-table-wrap"><table class="coach-table"><thead><tr><th>#</th><th class="club">Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>ГЗ</th><th>ГП</th><th>О</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function coachResultsHTML(){
+  const c = S.coach;
+  const list = c.league.results.slice(-8).reverse();
+  if (!list.length) return '<div class="empty-small">Матчей пока нет.</div>';
+  return `<div class="coach-results">${list.map(r => {
+    const home = CLUB_BY_ID[r.home], away = CLUB_BY_ID[r.away];
+    const me = r.home === c.clubId || r.away === c.clubId;
+    return `<div class="coach-result-row" style="${me?'border-color:rgba(201,247,90,.2)':''}"><span>${r.round}. ${esc(home.name)} — ${esc(away.name)}</span><b class="score">${r.hg}:${r.ag}</b></div>`;
+  }).join('')}</div>`;
+}
+function coachHistoryHTML(){
+  const c = S.coach;
+  if (!c.history.length) return '<div class="empty-small">История пуста.</div>';
+  return `<div class="coach-history">${c.history.slice().reverse().slice(0,6).map(h => `<div class="line"><span>${h.year} · ${esc(h.clubName)}</span><b>${h.position}-е · ${h.pts} очк.</b></div>`).join('')}</div>`;
+}
+function coachSeasonEndHTML(){
+  const c = S.coach;
+  const pos = c.season.position || coachPosition();
+  const offers = c.offers || [];
+  return `<section class="panel" style="margin-bottom:10px">
+    <div class="panel-head"><h3>Итоги сезона</h3><span class="muted">${c.year}/${String(c.year+1).slice(2)}</span></div>
+    <div class="coach-season-end">
+      <b>${pos}-е место</b> · ${c.season.wins}В ${c.season.draws}Н ${c.season.losses}П · ${c.season.gf}:${c.season.ga} · ${c.season.pts} очков
+      ${c.fired ? '<div class="neg" style="margin-top:4px">Контракт расторгнут. Нужен новый клуб.</div>' : ''}
+    </div>
+    ${!c.fired ? `<button class="btn ghost wide" style="margin-bottom:6px" onclick="coachNextSeasonUI('${c.clubId}')">Остаться в клубе и начать новый сезон</button>` : ''}
+    <div class="coach-offers">${offers.length ? offers.map(o => `<div class="coach-offer"><div><b>${esc(o.name)}</b><span>${esc(o.league)} · ★ ${o.prestige}</span></div><button class="btn small" onclick="coachNextSeasonUI('${o.clubId}')">Возглавить</button></div>`).join('') : '<div class="empty-small">Предложений от клубов нет.</div>'}</div>
+  </section>`;
+}
+function renderCoachCareer(){
+  if (!S || !S.coach) return;
+  let el = document.getElementById('coach-career');
+  if (!el){
+    el = document.createElement('div');
+    el.id = 'coach-career';
+    document.body.appendChild(el);
+  }
+  const c = S.coach, club = CLUB_BY_ID[c.clubId], L = c.league;
+  const next = coachNextFixture();
+  const pos = c.season.finished ? (c.season.position || coachPosition()) : coachPosition();
+  const tacticBtns = Object.entries(COACH_TACTICS).map(([id,t]) => `<button class="coach-tactic ${c.tactics===id?'active':''}" onclick="coachTacticUI('${id}')">${esc(t.name)}</button>`).join('');
+  const last = c.lastResult ? `<div class="coach-last">Последний матч: <b>${esc(CLUB_BY_ID[c.lastResult.home].name)} ${c.lastResult.hg}:${c.lastResult.ag} ${esc(CLUB_BY_ID[c.lastResult.away].name)}</b></div>` : '';
+  const nextBlock = next ? `<div class="coach-next">
+      <div class="kicker">Следующий матч · тур ${next.round} из ${next.total}</div>
+      <div class="cn-teams">${esc(CLUB_BY_ID[next.home].name)} — ${esc(CLUB_BY_ID[next.away].name)}</div>
+      <div class="cn-meta">${next.coachHome ? 'Домашний матч' : 'Выездной матч'} · ${esc(COACH_TACTICS[c.tactics].hint)}</div>
+      <div class="coach-actions"><button class="btn" onclick="coachPlayUI()">Играть матч</button><button class="btn ghost" onclick="coachPlayUI()">Симулировать</button></div>
+      ${last}
+    </div>` : `<div class="coach-next"><div class="kicker">Сезон</div><div class="cn-teams">${c.season.finished ? 'Сезон завершён' : 'Матчей нет'}</div><div class="cn-meta">${c.season.finished ? 'Подведи итоги и выбери следующий клуб.' : 'Ожидание календаря.'}</div>${last}</div>`;
+  el.className = 'retire-screen coach-screen';
+  el.innerHTML = `<div class="retire-inner">
+    <div class="coach-top">
+      <div><div class="kicker">Тренерская карьера</div><h1>${esc(c.name)}</h1><p>${esc(club.name)} · ${esc(club.leagueName)} · сезон ${c.year}/${String(c.year+1).slice(2)}</p></div>
+      <div class="coach-rep"><span>Репутация</span><b>${c.reputation}</b></div>
+    </div>
+    <div class="coach-hero">
+      ${clubBadge(club,46)}
+      <div class="coach-hero-info"><b>${esc(club.name)}</b><span>${pos}-е место · ${c.season.pts} очков · ${c.trophies||0} трофеев</span></div>
+      <div class="coach-tactics">${tacticBtns}</div>
+    </div>
+    <div class="stats-row">
+      <div class="stat-box"><span>Матчи</span><b>${c.season.matches}</b><small>${c.season.wins}В ${c.season.draws}Н ${c.season.losses}П</small></div>
+      <div class="stat-box"><span>Голы</span><b>${c.season.gf}:${c.season.ga}</b><small>забито / пропущено</small></div>
+      <div class="stat-box"><span>Очки</span><b>${c.season.pts}</b><small>в чемпионате</small></div>
+      <div class="stat-box"><span>Позиция</span><b>${pos}</b><small>из ${L.ids.length}</small></div>
+    </div>
+    ${c.seasonEnded ? coachSeasonEndHTML() : `<div class="coach-grid">${nextBlock}<section class="panel"><div class="panel-head"><h3>Результаты</h3></div>${coachResultsHTML()}</section></div>`}
+    <div class="two-col">
+      <section class="panel"><div class="panel-head"><h3>Таблица</h3><span class="muted">${esc(L.name)}</span></div>${coachTableHTML()}</section>
+      <section class="panel"><div class="panel-head"><h3>История</h3></div>${coachHistoryHTML()}</section>
+    </div>
+    <div class="coach-footer"><button class="btn ghost" onclick="coachRetireUI()">Завершить тренерскую карьеру</button></div>
+  </div>`;
+  el.classList.remove('hidden');
+  $('#setup').style.display = 'none';
+  $('#game').classList.add('hidden');
+  $('#offers').classList.add('hidden');
+  const ret = document.getElementById('retirement'); if (ret) ret.classList.add('hidden');
+  closeModal();
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+function coachTacticUI(tactic){
+  coachSetTactic(tactic);
+  renderCoachCareer();
+}
+function coachPlayUI(){
+  if (!S || !S.coach || S.coach.season.finished) return;
+  const res = coachPlayRound();
+  renderCoachCareer();
+  if (res) showCoachResultModal(res);
+}
+function showCoachResultModal(res){
+  const home = CLUB_BY_ID[res.home], away = CLUB_BY_ID[res.away];
+  const my = res.coachHome ? res.hg : res.ag;
+  const opp = res.coachHome ? res.ag : res.hg;
+  openModal(`<div class="modal-head"><div><div class="kicker">Матч завершён</div><h3>${esc(home.name)} ${res.hg}:${res.ag} ${esc(away.name)}</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
+    <div class="summary-grid">
+      <div class="summary-row"><span>Результат</span><b class="${my>opp?'pos':my<opp?'neg':''}">${my>opp?'победа':my<opp?'поражение':'ничья'}</b></div>
+      <div class="summary-row"><span>Голы</span><b>${res.hg}:${res.ag}</b></div>
+      <div class="summary-row"><span>Тур</span><b>${res.round}</b></div>
+    </div>
+    <button class="btn wide" style="margin-top:10px" onclick="closeModal()">Продолжить</button>`);
+}
+function coachNextSeasonUI(clubId){
+  coachNextSeason(clubId);
+  renderCoachCareer();
+  toast('Новый сезон начался.', 'good');
+}
+function coachRetireUI(){
+  if (!confirm('Завершить тренерскую карьеру?')) return;
+  coachRetireCareer();
   renderRetirement();
 }
 function newCareer(){
@@ -2427,7 +2618,8 @@ function showSeasonSummary(sm){
       <div class="summary-row"><span>Кубок</span><b>${esc(sm.cupWinner)}</b></div>
       <div class="summary-row"><span>Лига чемпионов</span><b>${esc(sm.uclWinner)}</b></div>
       ${sm.cwcWinner && sm.cwcWinner !== '—' ? `<div class="summary-row"><span>Клубный ЧМ</span><b>${esc(sm.cwcWinner)}</b></div>` : ''}
-      ${sm.uefaWinner && sm.uefaWinner !== '—' ? `<div class="summary-row"><span>Кубок УЕФА</span><b>${esc(sm.uefaWinner)}</b></div>` : ''}
+      ${sm.uelWinner && sm.uelWinner !== '—' ? `<div class="summary-row"><span>Лига Европы</span><b>${esc(sm.uelWinner)}</b></div>` : ''}
+      ${sm.ueclWinner && sm.ueclWinner !== '—' ? `<div class="summary-row"><span>Лига конференций</span><b>${esc(sm.ueclWinner)}</b></div>` : ''}
       ${sm.intercontinental && !sm.intercontinental.skipped ? `<div class="summary-row"><span>Межконтинентальный кубок</span><b>${esc(sm.intercontinental.opponent)} · ${sm.intercontinental.gf}:${sm.intercontinental.ga}</b></div>` : ''}
       ${nt?`<div class="summary-row"><span>${esc(nt.title)}</span><b>${esc(nt.winner)}${nt.playerTrophy?' · твой титул':''}</b></div>`:''}
     </div>
@@ -2919,7 +3111,7 @@ function openSettings(){
           <small>${s.savedAt ? new Date(s.savedAt).toLocaleString('ru-RU') : ''}</small>
         </div>
         <div class="save-slot-actions">
-          <button class="btn small ghost" onclick="saveToSlotUI(${s.slot})" ${S && !S.player.retired ? '' : 'disabled'}>Сохранить</button>
+          <button class="btn small ghost" onclick="saveToSlotUI(${s.slot})" ${S && (S.coach || !S.player.retired) ? '' : 'disabled'}>Сохранить</button>
           <button class="btn small ghost" onclick="loadFromSlotUI(${s.slot})" ${s.empty ? 'disabled' : ''}>Загрузить</button>
           <button class="btn small ghost" onclick="deleteSlotUI(${s.slot})" ${s.empty ? 'disabled' : ''}>Удалить</button>
         </div>
@@ -2936,7 +3128,8 @@ function saveToSlotUI(slot){
 function loadFromSlotUI(slot){
   if (!loadGame(slot)){ toast('Слот пуст', 'bad'); return; }
   closeModal();
-  if (S.player.retired){ renderRetirement(); }
+  if (S.coach){ renderCoachCareer(); }
+  else if (S.player.retired){ renderRetirement(); }
   else { enterGame(); view = 'hub'; render(); }
   toast(`Загружен слот ${slot + 1}`, 'good');
 }
@@ -2953,9 +3146,9 @@ function deleteSlotUI(slot){
 function init(){
   buildSetup();
   if (loadGame()){
-    enterGame();
-    if (S.player.retired) renderRetirement();
-    else render();
+    if (S.coach){ renderCoachCareer(); }
+    else if (S.player.retired){ renderRetirement(); }
+    else { enterGame(); render(); }
   } else {
     updateDraft();
   }

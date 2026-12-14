@@ -275,6 +275,7 @@ function initSeason(year){
     league: initLeague(club.leagueId),
     cup: initCup(club.leagueId),
     ucl: createUCL(year, club.id),
+    uecl: null,
     tour: createTour(club),
     calendar: [],
     offers: [],
@@ -309,15 +310,21 @@ function initSeason(year){
   }
   const euroLeagues = ['eng','esp','ita','ger','fra','por','ned','tur','ukr','rus'];
   const uclSet = new Set(U && U.teams ? U.teams : []);
-  let uefaPool = CLUBS.filter(c => euroLeagues.includes(c.leagueId) && !uclSet.has(c.id))
-    .sort((a,b) => b.prestige - a.prestige).slice(0, 32).map(c => c.id);
+  const remainingEuro = CLUBS.filter(c => euroLeagues.includes(c.leagueId) && !uclSet.has(c.id))
+    .sort((a,b) => b.prestige - a.prestige);
+  let uelIds = remainingEuro.slice(0, 32).map(c => c.id);
+  let ueclIds = remainingEuro.slice(32, 64).map(c => c.id);
   const playerClub = currentClub();
-  const playerInUCL = U && U.teams ? U.teams.includes(p.clubId) : false;
-  if (playerClub && euroLeagues.includes(playerClub.leagueId) && !playerInUCL && !uefaPool.includes(p.clubId)){
-    uefaPool[uefaPool.length - 1] = p.clubId;
+  if (playerClub && euroLeagues.includes(playerClub.leagueId) && !uclSet.has(p.clubId)){
+    if (!uelIds.includes(p.clubId) && !ueclIds.includes(p.clubId)){
+      if (playerClub.prestige >= 72) uelIds[uelIds.length - 1] = p.clubId;
+      else ueclIds[ueclIds.length - 1] = p.clubId;
+    }
   }
-  S.season.uefa = makeKnockoutTournament('Кубок УЕФА', uefaPool, 'uefa', 'uefa');
-  S.season.uefa.playerClubId = uefaPool.includes(p.clubId) ? p.clubId : null;
+  S.season.uefa = makeKnockoutTournament('Лига Европы', uelIds, 'uel', 'uel');
+  S.season.uefa.playerClubId = uelIds.includes(p.clubId) ? p.clubId : null;
+  S.season.uecl = makeKnockoutTournament('Лига конференций', ueclIds, 'uecl', 'uecl');
+  S.season.uecl.playerClubId = ueclIds.includes(p.clubId) ? p.clubId : null;
   // Трансферное окно перед сезоном: составы лиги меняются, лучшие переходы попадают в новости.
   logSeasonTransfers(year);
   const clubNow = currentClub();
@@ -1566,6 +1573,204 @@ function choosePostCareer(role){
   saveGame();
   return {ok:true, msg:opt.title, postCareer:S.player.postCareer};
 }
+/* ============================================================
+   COACH CAREER
+   ============================================================ */
+const COACH_TACTICS = {
+  defense:{name:'Оборонительная', mod:-2.2, hint:'Компактный блок, меньше риска.'},
+  balanced:{name:'Сбалансированная', mod:0, hint:'Баланс атаки и обороны.'},
+  attack:{name:'Атакующая', mod:2.4, hint:'Высокий прессинг и больше голов.'}
+};
+
+function coachClubCandidates(){
+  const euro = ['eng','esp','ita','ger','fra','por','ned','tur','ukr','rus'];
+  return CLUBS.filter(c => euro.includes(c.leagueId) && c.prestige >= 58 && c.prestige <= 76)
+    .sort((a,b) => a.prestige - b.prestige || a.name.localeCompare(b.name));
+}
+function initCoachLeague(clubId){
+  const club = CLUB_BY_ID[clubId];
+  const league = LEAGUE_BY_ID[club.leagueId];
+  let ids = league.clubIds.slice(0, 10);
+  if (!ids.includes(clubId)) ids[ids.length - 1] = clubId;
+  ids = [...new Set(ids)];
+  return {
+    id: league.id,
+    name: league.name,
+    ids,
+    fixtures: makeFixtures(ids),
+    round: 0,
+    table: emptyTable(ids),
+    results: []
+  };
+}
+function coachTacticMod(){
+  const t = S && S.coach ? S.coach.tactics : 'balanced';
+  return (COACH_TACTICS[t] || COACH_TACTICS.balanced).mod;
+}
+function startCoachCareer(clubId){
+  if (!S || !S.player || !S.player.retired) return {ok:false, msg:'Сначала заверши карьеру игрока'};
+  const club = CLUB_BY_ID[clubId];
+  if (!club) return {ok:false, msg:'Клуб не найден'};
+  const p = S.player;
+  S.coach = {
+    name: playerFullName(p),
+    clubId: club.id,
+    reputation: clamp(38 + Math.round((p.reputation || 0) * .25), 32, 68),
+    year: (S.season ? S.season.year : new Date().getFullYear()) + 1,
+    tactics: 'balanced',
+    league: initCoachLeague(club.id),
+    season: {matches:0, wins:0, draws:0, losses:0, gf:0, ga:0, pts:0, position:null, finished:false},
+    history: [],
+    offers: [],
+    trophies: 0,
+    fired: false,
+    seasonEnded: false,
+    lastResult: null
+  };
+  p.postCareer = p.postCareer || {
+    role:'coach', title:'Тренер', icon:'🎓', desc:POST_CAREER.coach.desc,
+    season:S.season ? S.season.year : null, seasons:[], income:0, reputation:0, trophies:0
+  };
+  p.postCareer.role = 'coach';
+  p.postCareer.clubName = club.name;
+  addNews(`Тренерская карьера: ${club.name}. Контракт подписан.`, 'good');
+  saveGame();
+  return {ok:true, club};
+}
+function coachNextFixture(){
+  const c = S && S.coach;
+  if (!c) return null;
+  const L = c.league;
+  if (L.round >= L.fixtures.length) return null;
+  const pair = L.fixtures[L.round].find(([h,a]) => h === c.clubId || a === c.clubId);
+  if (!pair) return null;
+  const coachHome = pair[0] === c.clubId;
+  return {
+    home: pair[0], away: pair[1], coachHome,
+    opponentId: coachHome ? pair[1] : pair[0],
+    round: L.round + 1, total: L.fixtures.length
+  };
+}
+function coachPlayRound(){
+  const c = S && S.coach;
+  if (!c || c.season.finished) return null;
+  const L = c.league;
+  if (L.round >= L.fixtures.length){ coachFinalizeSeason(); return null; }
+  const round = L.fixtures[L.round];
+  const clubId = c.clubId;
+  const mod = coachTacticMod();
+  let coachRes = null;
+
+  round.forEach(([h, a]) => {
+    let hg, ag;
+    if (h === clubId || a === clubId){
+      const hx = h === clubId ? {...CLUB_BY_ID[h], prestige: CLUB_BY_ID[h].prestige + mod} : CLUB_BY_ID[h];
+      const ax = a === clubId ? {...CLUB_BY_ID[a], prestige: CLUB_BY_ID[a].prestige + mod} : CLUB_BY_ID[a];
+      const r = simulateAbstract(hx, ax, true);
+      hg = r.gf; ag = r.ga;
+      coachRes = {home:h, away:a, hg, ag, coachHome:h === clubId};
+    } else {
+      const r = simulateAbstract(CLUB_BY_ID[h], CLUB_BY_ID[a], true);
+      hg = r.gf; ag = r.ga;
+    }
+    updateTable(L.table, h, a, hg, ag);
+    L.results.push({round:L.round + 1, home:h, away:a, hg, ag});
+  });
+
+  L.round++;
+  const s = c.season;
+  s.matches++;
+  const my = coachRes.coachHome ? coachRes.hg : coachRes.ag;
+  const opp = coachRes.coachHome ? coachRes.ag : coachRes.hg;
+  s.gf += my; s.ga += opp;
+  if (my > opp){ s.wins++; s.pts += 3; c.reputation = clamp(c.reputation + 1.1, 20, 99); }
+  else if (my === opp){ s.draws++; s.pts += 1; c.reputation = clamp(c.reputation + .2, 20, 99); }
+  else { s.losses++; c.reputation = clamp(c.reputation - .9, 20, 99); }
+  c.lastResult = {...coachRes, opponentId: coachRes.coachHome ? coachRes.away : coachRes.home, round:L.round};
+  addNews(`${CLUB_BY_ID[coachRes.home].name} ${coachRes.hg}:${coachRes.ag} ${CLUB_BY_ID[coachRes.away].name}.`, my > opp ? 'good' : 'info');
+  if (L.round >= L.fixtures.length) coachFinalizeSeason();
+  saveGame();
+  return coachRes;
+}
+function coachFinalizeSeason(){
+  const c = S && S.coach;
+  if (!c || c.season.finished) return;
+  const L = c.league;
+  const table = sortedTable({table:L.table});
+  const pos = Math.max(1, table.findIndex(r => r.clubId === c.clubId) + 1);
+  c.season.position = pos;
+  c.season.finished = true;
+  c.seasonEnded = true;
+  const club = CLUB_BY_ID[c.clubId];
+  if (pos === 1){
+    c.trophies = (c.trophies || 0) + 1;
+    c.reputation = clamp(c.reputation + 8, 20, 99);
+    addNews(`Тренерский титул: ${club.name} — чемпион!`, 'good');
+  } else if (pos <= 3){
+    c.reputation = clamp(c.reputation + 4, 20, 99);
+  } else if (pos >= 8){
+    c.reputation = clamp(c.reputation - 6, 20, 99);
+  }
+  c.fired = pos >= 8 && c.reputation < 55;
+  c.history.push({
+    year: c.year, clubName: club.name, position: pos,
+    wins: c.season.wins, draws: c.season.draws, losses: c.season.losses,
+    pts: c.season.pts, trophies: pos === 1 ? 1 : 0
+  });
+  const euro = ['eng','esp','ita','ger','fra','por','ned','tur','ukr','rus'];
+  let pool = CLUBS.filter(x => euro.includes(x.leagueId) && x.id !== club.id &&
+    x.prestige > club.prestige && x.prestige <= club.prestige + 12)
+    .sort((a,b) => a.prestige - b.prestige).slice(0,3);
+  if (c.fired){
+    pool = CLUBS.filter(x => euro.includes(x.leagueId) && x.id !== club.id && x.prestige < club.prestige)
+      .sort((a,b) => b.prestige - a.prestige).slice(0,3);
+  }
+  c.offers = pool.map(x => ({clubId:x.id, name:x.name, league:x.leagueName, prestige:x.prestige}));
+  if (!c.offers.length){
+    c.offers = CLUBS.filter(x => euro.includes(x.leagueId) && x.id !== club.id && x.prestige <= club.prestige + 6)
+      .sort((a,b) => b.prestige - a.prestige).slice(0,3)
+      .map(x => ({clubId:x.id, name:x.name, league:x.leagueName, prestige:x.prestige}));
+  }
+  addNews(c.fired ? `Тренерский совет расторг контракт с ${club.name}.` : `Сезон завершён: ${club.name} — ${pos}-е место.`, c.fired ? 'bad' : 'info');
+  saveGame();
+}
+function coachSetTactic(tactic){
+  if (!S || !S.coach || !COACH_TACTICS[tactic]) return;
+  S.coach.tactics = tactic;
+  saveGame();
+}
+function coachNextSeason(clubId){
+  const c = S && S.coach;
+  if (!c) return;
+  const next = clubId || c.clubId;
+  const club = CLUB_BY_ID[next];
+  if (!club) return;
+  c.clubId = club.id;
+  c.year++;
+  c.league = initCoachLeague(club.id);
+  c.season = {matches:0, wins:0, draws:0, losses:0, gf:0, ga:0, pts:0, position:null, finished:false};
+  c.offers = [];
+  c.fired = false;
+  c.seasonEnded = false;
+  c.lastResult = null;
+  addNews(`Новый тренерский сезон: ${club.name}.`, 'info');
+  saveGame();
+}
+function coachRetireCareer(){
+  const c = S && S.coach;
+  if (!c) return;
+  const p = S.player;
+  p.postCareer = p.postCareer || {role:'coach', title:'Тренер', icon:'🎓', desc:POST_CAREER.coach.desc, season:null, seasons:[], income:0, reputation:0, trophies:0};
+  p.postCareer.role = 'coach';
+  p.postCareer.seasons = (p.postCareer.seasons || []).concat(c.history.map(h => ({
+    season: `${h.year}`, line: `${h.clubName}: ${h.position}-е место, ${h.pts} очков`, income:0, rep:h.trophies ? 8 : 0
+  })));
+  p.postCareer.trophies = (p.postCareer.trophies || 0) + (c.trophies || 0);
+  p.postCareer.reputation = (p.postCareer.reputation || 0) + Math.max(0, c.reputation - 40);
+  S.coach = null;
+  saveGame();
+}
+
 function simulatePostCareerSeason(){
   const p = S.player, pc = p.postCareer;
   if (!pc) return {ok:false, msg:'Сначала выбери путь после карьеры'};
@@ -1607,9 +1812,9 @@ function simulatePostCareerSeason(){
 /* ---------------- misc ---------------- */
 function addTrophy(name, type){
   S.player.trophies.push({season: S.season.year, name, type});
-  const rep = type === 'ucl' || type === 'cwc' ? 5 : type === 'intercontinental' ? 4 : type === 'world' || type === 'euro' ? 4 : type === 'uefa' ? 3 : 2;
+  const rep = type === 'ucl' || type === 'cwc' ? 5 : type === 'intercontinental' ? 4 : type === 'world' || type === 'euro' ? 4 : type === 'uel' || type === 'uefa' ? 3 : type === 'uecl' ? 2 : 2;
   S.player.reputation = clamp(S.player.reputation + rep, 0, 100);
-  const fans = type === 'ucl' ? 300000 : type === 'cwc' ? 350000 : type === 'intercontinental' ? 280000 : type === 'world' ? 450000 : type === 'euro' ? 250000 : type === 'uefa' ? 160000 : 60000;
+  const fans = type === 'ucl' ? 300000 : type === 'cwc' ? 350000 : type === 'intercontinental' ? 280000 : type === 'world' ? 450000 : type === 'euro' ? 250000 : type === 'uel' || type === 'uefa' ? 160000 : type === 'uecl' ? 90000 : 60000;
   addFollowers(fans, .5);
   addNews(`Трофей: ${name}.`, 'good');
 }
@@ -2732,6 +2937,9 @@ function advanceWeek(){
       if (S.season.uefa && !S.season.uefa.winner){
         summary.matches.push(...simulateKnockoutRound(S.season.uefa, S.season.uefa.playerClubId));
       }
+      if (S.season.uecl && !S.season.uecl.winner){
+        summary.matches.push(...simulateKnockoutRound(S.season.uecl, S.season.uecl.playerClubId));
+      }
     }
     if (cal.ucl) summary.matches.push(...simulateUCLWeek(cal.ucl));
   } else if (cal.type === 'cwc'){
@@ -2763,6 +2971,9 @@ function advanceWeek(){
     summary.matches.push(...simulateUCLWeek('final'));
     if (S.season.uefa && !S.season.uefa.winner){
       summary.matches.push(...simulateKnockoutRound(S.season.uefa, S.season.uefa.playerClubId));
+    }
+    if (S.season.uecl && !S.season.uecl.winner){
+      summary.matches.push(...simulateKnockoutRound(S.season.uecl, S.season.uecl.playerClubId));
     }
   } else if (cal.type === 'preseason'){
     const tour = S.season.tour;
@@ -2841,6 +3052,11 @@ function advanceWeek(){
 function endSeason(){
   const p = S.player;
   S.season.finished = true;
+  [S.season.uefa, S.season.uecl].forEach(T => {
+    if (!T || T.winner) return;
+    let guard = 0;
+    while (!T.winner && guard++ < 7) simulateKnockoutRound(T, T.playerClubId);
+  });
   const seasonClubId = p.clubId;
   if (p.loan){
     p.clubId = p.loan.parentClubId;
@@ -2922,6 +3138,8 @@ function endSeason(){
     uclWinner: uclWinnerId ? CLUB_BY_ID[uclWinnerId].name : '—',
     cwcWinner: S.season.cwc && S.season.cwc.winner ? CLUB_BY_ID[S.season.cwc.winner].name : '—',
     uefaWinner: S.season.uefa && S.season.uefa.winner ? CLUB_BY_ID[S.season.uefa.winner].name : '—',
+    uelWinner: S.season.uefa && S.season.uefa.winner ? CLUB_BY_ID[S.season.uefa.winner].name : '—',
+    ueclWinner: S.season.uecl && S.season.uecl.winner ? CLUB_BY_ID[S.season.uecl.winner].name : '—',
     intercontinental: S.season.intercontinental || null,
     national,
     awards,
@@ -3366,7 +3584,7 @@ function legacyScore(){
   if (!S) return 0;
   const p = S.player, c = p.stats.career;
   const trophyPoints = p.trophies.reduce((a,t) =>
-    a + (t.type === 'ucl' ? 30 : t.type === 'cwc' ? 26 : t.type === 'intercontinental' ? 22 : t.type === 'uefa' ? 18 : t.type === 'world' ? 36 : t.type === 'euro' ? 26 : t.type === 'league' ? 16 : 9), 0);
+    a + (t.type === 'ucl' ? 30 : t.type === 'cwc' ? 26 : t.type === 'intercontinental' ? 22 : (t.type === 'uefa' || t.type === 'uel') ? 18 : t.type === 'uecl' ? 12 : t.type === 'world' ? 36 : t.type === 'euro' ? 26 : t.type === 'league' ? 16 : 9), 0);
   const awardPoints = p.awards.reduce((a,x) =>
     a + (x.name.includes('Золотой мяч') ? 28 : x.name.includes('Golden Boy') ? 14 : 9), 0);
   return Math.round(trophyPoints + awardPoints + c.goals*.35 + c.assists*.2 + c.apps*.15 + p.reputation*1.5 + totalFollowers(p)/50000);
