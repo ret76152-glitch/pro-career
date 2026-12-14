@@ -4,6 +4,7 @@
    PRO CAREER — data & pure helpers
    ============================================================ */
 
+const MUSIC_GENRES = ['Pop','Hip-Hop','R&B','Electronic','Rock','Latin','Afrobeat','Indie'];
 const LEAGUES = [
   {id:'eng', name:'Премьер-лига', country:'Англия', flag:'🇬🇧', wage:1.45, clubs:[
     ['Манчестер Сити',94],['Арсенал',92],['Ливерпуль',92],['Челси',88],['Манчестер Юнайтед',87],
@@ -661,12 +662,22 @@ function buildLeagueSquads(leagueId, year){
 }
 function logSeasonTransfers(year){
   if (typeof S === 'undefined' || !S || !S.season || !S.season.leagueId) return;
-  const key = S.season.leagueId + ':' + year;
-  buildLeagueSquads(S.season.leagueId, year);
-  const log = SQUAD_TRANSFER_LOG[key] || [];
-  if (!log.length) return;
-  log.slice().sort((a,b) => b.overall - a.overall).slice(0,4).forEach(t => {
+  const all = [];
+  LEAGUES.forEach(l => {
+    buildLeagueSquads(l.id, year);
+    (SQUAD_TRANSFER_LOG[l.id + ':' + year] || []).forEach(t => {
+      all.push({...t, leagueId:l.id, leagueName:l.name});
+    });
+  });
+  const top = all.slice().sort((a,b) => b.overall - a.overall).slice(0, 12);
+  S.season.worldTransfers = top;
+  const playerKey = S.season.leagueId + ':' + year;
+  const playerLog = SQUAD_TRANSFER_LOG[playerKey] || [];
+  playerLog.slice().sort((a,b) => b.overall - a.overall).slice(0,4).forEach(t => {
     addNews(`Трансфер: ${t.player} перешёл из ${t.from} в ${t.to}.`, 'info');
+  });
+  top.slice(0,3).forEach(t => {
+    addNews(`Мировой трансфер: ${t.player} (${t.pos}) из ${t.from} в ${t.to}.`, 'info');
   });
 }
 function getSquad(club){

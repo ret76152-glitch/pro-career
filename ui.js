@@ -337,7 +337,7 @@ function enterGame(){
    CORE RENDER
    ============================================================ */
 function viewTitle(){
-  return {hub:'Главная', club:'Клуб', matches:'Матчи', training:'Тренировки', transfers:'Трансферы', national:'Сборная', social:'Соцсети', life:'Жизнь', career:'Карьера'}[view] || 'PRO CAREER';
+  return {hub:'Главная', club:'Клуб', matches:'Матчи', training:'Тренировки', transfers:'Трансферы', national:'Сборная', music:'Музыка', social:'Соцсети', life:'Жизнь', career:'Карьера'}[view] || 'PRO CAREER';
 }
 function go(v){
   view = v;
@@ -355,10 +355,12 @@ function render(){
   else if (view === 'training') renderTraining(host);
   else if (view === 'transfers') renderTransfers(host);
   else if (view === 'national') renderNational(host);
+  else if (view === 'music') renderMusic(host);
   else if (view === 'social') renderSocial(host);
   else if (view === 'life') renderLife(host);
   else if (view === 'career') renderCareer(host);
   else renderHub(host);
+  if (typeof updateMusicMini === 'function') updateMusicMini();
 }
 function weekStatus(){
   if (!S.season) return '';
@@ -398,6 +400,7 @@ function renderTopbar(){
       <div class="stat-chip small hide-mobile"><span>Форма</span><b>${Math.round(p.form)}</b></div>
       <div class="stat-chip small hide-mobile"><span>Усталость</span><b>${Math.round(p.fatigue)}</b></div>
       ${p.injury ? `<div class="stat-chip small"><span>Травма</span><b>${p.injury.weeks} нед.</b></div>` : ''}
+      <button class="stat-chip bell" onclick="openNewsTab()" title="Новости"><span>🔔</span><b>${(S.news || []).length}</b></button>
       <div class="stat-chip money"><span>Баланс</span><b>${fmtMoney(p.money)}</b></div>
       <div class="stat-chip"><span>Подписчики</span><b>${fmtShort(totalFollowers(p))}</b></div>
       ${off
@@ -545,7 +548,7 @@ function renderNextMatch(){
 function renderWeekPanel(){
   const p = S.player;
   const plan = ensureTrainingPlan(p);
-  const days = ['Пн','Ср','Пт'];
+  const days = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
   const sessions = plan.sessions.map((focus, i) => {
     const info = trainingFocusInfo(focus);
     return `<div class="focus-card active"><b>${days[i]} · ${info.icon} ${esc(info.name)}</b><span>${esc(info.desc)}</span></div>`;
@@ -574,10 +577,11 @@ function renderOffseasonHub(host){
   host.innerHTML = `
     ${renderPlayerHero()}
     <div class="offseason-banner">
-      <span class="os-icon">🌴</span>
-      <div><b>Межсезонье · сезон ${seasonLabel(S.season.year)} завершён</b><span>Трансферное окно открыто. Можно отдохнуть, сменить клуб или сразу начать новый сезон.</span></div>
-      <button class="btn gold" onclick="handleStartSeason()">Начать сезон ${seasonLabel(S.season.year+1)} →</button>
+      <span class="os-icon">${p.freeAgent ? '🕊️' : '🌴'}</span>
+      <div><b>${p.freeAgent ? 'Свободный агент' : 'Межсезонье · сезон ' + seasonLabel(S.season.year) + ' завершён'}</b><span>${p.freeAgent ? 'Контракт расторгнут. Выбери новый клуб из предложений.' : 'Трансферное окно открыто. Можно отдохнуть, сменить клуб или сразу начать новый сезон.'}</span></div>
+      ${p.freeAgent ? `<button class="btn gold" onclick="openFreeAgentModal()">Выбрать клуб →</button>` : `<button class="btn gold" onclick="handleStartSeason()">Начать сезон ${seasonLabel(S.season.year+1)} →</button>`}
     </div>
+    ${renderNationalTournamentPanel()}
     <div class="two-col">
       <section class="panel">
         <div class="panel-head"><h3>Итоги сезона</h3><span class="muted">${summary ? summary.club : ''}</span></div>
@@ -599,15 +603,18 @@ function renderOffseasonHub(host){
         ` : '<div class="empty-small">Итоги появятся после первого сезона.</div>'}
       </section>
       <section class="panel">
-        <div class="panel-head"><h3>Трансферное окно</h3><span class="muted">${offers.length} предложений</span></div>
-        ${offers.length ? offers.slice(0,3).map((o,i)=>`<div class="sponsor-card" style="margin-bottom:7px"><span class="sponsor-logo" style="font-size:9px">${clubBadge(o.club,38)}</span><div class="sponsor-info"><b>${esc(o.club.name)}</b><span>${esc(o.club.leagueName)} · ${o.type==='loan'?'аренда':'трансфер'} · ${fmtMoney(o.wage)}/нед</span></div><button class="btn small ghost" onclick="go('transfers')">Открыть</button></div>`).join('') : '<div class="empty-small">Пока нет предложений. Можно запросить трансфер или начать сезон.</div>'}
+        <div class="panel-head"><h3>${p.freeAgent ? 'Предложения клубов' : 'Трансферное окно'}</h3><span class="muted">${p.freeAgent ? (p.freeAgentOffers||[]).length : offers.length} предложений</span></div>
+        ${p.freeAgent
+          ? ((p.freeAgentOffers||[]).length ? (p.freeAgentOffers||[]).slice(0,4).map((o,i)=>`<div class="sponsor-card" style="margin-bottom:7px"><span class="sponsor-logo" style="font-size:9px">${clubBadge(o.club,38)}</span><div class="sponsor-info"><b>${esc(o.club.name)}</b><span>${esc(o.club.leagueName)} · ${fmtMoney(o.wage)}/нед · ${o.roleLabel}</span></div><button class="btn small" onclick="signFreeAgentUI(${i})">Подписать</button></div>`).join('') : '<div class="empty-small">Пока нет предложений. Можно попросить агента найти варианты.</div>')
+          : (offers.length ? offers.slice(0,3).map((o,i)=>`<div class="sponsor-card" style="margin-bottom:7px"><span class="sponsor-logo" style="font-size:9px">${clubBadge(o.club,38)}</span><div class="sponsor-info"><b>${esc(o.club.name)}</b><span>${esc(o.club.leagueName)} · ${o.type==='loan'?'аренда':'трансфер'} · ${fmtMoney(o.wage)}/нед</span></div><button class="btn small ghost" onclick="go('transfers')">Открыть</button></div>`).join('') : '<div class="empty-small">Пока нет предложений. Можно запросить трансфер или начать сезон.</div>')}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-          <button class="btn small ghost" onclick="go('transfers')">Все предложения</button>
+          ${p.freeAgent ? `<button class="btn small" onclick="openFreeAgentModal()">Все предложения</button>` : `<button class="btn small ghost" onclick="go('transfers')">Все предложения</button>`}
           <button class="btn small ghost" onclick="go('life')">Отдых и покупки</button>
+          ${!p.freeAgent ? `<button class="btn small ghost" onclick="handleBecomeFreeAgent()">Расторгнуть контракт</button>` : ''}
         </div>
         <div class="summary-grid" style="margin-top:16px">
-          <div class="summary-row"><span>Контракт</span><b>${p.contractYears} года</b></div>
-          <div class="summary-row"><span>Зарплата</span><b>${fmtMoney(p.wage)}/нед</b></div>
+          <div class="summary-row"><span>Контракт</span><b>${p.freeAgent ? 'Свободный агент' : p.contractYears + ' года'}</b></div>
+          <div class="summary-row"><span>Зарплата</span><b>${p.freeAgent ? '—' : fmtMoney(p.wage) + '/нед'}</b></div>
           <div class="summary-row"><span>Баланс</span><b class="${p.money<0?'neg':'pos'}">${fmtMoney(p.money)}</b></div>
         </div>
       </section>
@@ -627,6 +634,13 @@ function recentForm(clubId, n){
       return { round:r.round, home, gf, ga, res: gf > ga ? 'win' : gf === ga ? 'draw' : 'loss' };
     })
     .reverse(); // слева старые, справа свежие
+}
+function formSparkline(clubId){
+  const form = recentForm(clubId, 5);
+  if (!form.length) return '<span class="muted small">—</span>';
+  const y = {win:4, draw:15, loss:26};
+  const pts = form.map((r,i) => `${i * (100 / Math.max(1, form.length - 1))},${y[r.res] || 15}`).join(' ');
+  return `<svg class="form-spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="#22d3ee" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 function formDotsHTML(clubId){
   const n = 5;
@@ -713,6 +727,7 @@ function renderHub(host){
             <div class="summary-row"><span>Забито</span><b class="pos">${gf}</b></div>
             <div class="summary-row"><span>Пропущено</span><b class="${ga ? 'neg' : ''}">${ga}</b></div>
             <div class="summary-row"><span>Форма (5)</span><b>${formDotsHTML(club.id)}</b></div>
+            <div class="summary-row"><span>График формы</span><b>${formSparkline(club.id)}</b></div>
           </div>
         </section>
         ${hubLeadersPanel()}
@@ -809,6 +824,7 @@ function renderClub(host){
           <div class="summary-grid">
             <div class="summary-row"><span>Контракт</span><b>${p.contractYears} г.</b></div>
             <div class="summary-row"><span>Зарплата</span><b>${fmtMoney(p.wage)}/нед</b></div>
+            <div class="summary-row"><span>Бонус за гол</span><b>${fmtMoney((p.bonuses||{}).goals||0)}</b></div>
             <div class="summary-row"><span>Игровой номер</span><b>#${p.number}</b></div>
             <div class="summary-row"><span>Агент</span><b>${esc(agentById(p.agent).name)}</b></div>
           </div>
@@ -830,6 +846,15 @@ function renderClub(host){
           </div>
           ${p.squadStatus === 'academy' ? '<div class="cost-card" style="margin-top:12px">Ты в академии. Чтобы пробиться в основу, поднимай рейтинг, форму и доверие тренера. Аренда может дать игровые минуты.</div>' : ''}
         </section>
+        <section class="panel">
+          <div class="panel-head"><h3>Разговор с тренером</h3><span class="muted">${p.lastCoachTalkWeek === absoluteCareerWeek() ? 'уже был' : 'раз в неделю'}</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn small ghost" onclick="coachTalk('minutes')">Игровое время</button>
+            <button class="btn small ghost" onclick="coachTalk('captain')">Капитанство</button>
+            <button class="btn small ghost" onclick="coachTalk('position')">Смена позиции</button>
+            <button class="btn small ghost" onclick="coachTalk('support')">Поддержка</button>
+          </div>
+        </section>
       </div>
     </div>`;
 }
@@ -846,6 +871,7 @@ function trainingOptions(){
   opts.push({id:'rest', name:'Восстановление', icon:'😴', desc:'Снять усталость'});
   opts.push({id:'agent', name:'Общение с агентом', icon:'🤝', desc:'Слухи, переговоры, интерес клубов'});
   opts.push({id:'life', name:'Личная жизнь', icon:'🌴', desc:'Мораль, отдых, семья'});
+  opts.push({id:'team', name:'Командное собрание', icon:'👥', desc:'Доверие тренера и мораль'});
   return opts;
 }
 function pointsWord(n){
@@ -861,6 +887,7 @@ function trainingFocusInfo(focus){
   if (focus === 'tactics') return {id:'tactics', name:'Тактика', icon:'🧠', desc:'Форма, доверие, пас'};
   if (focus === 'agent') return {id:'agent', name:'Общение с агентом', icon:'🤝', desc:'Слухи и переговоры'};
   if (focus === 'life') return {id:'life', name:'Личная жизнь', icon:'🌴', desc:'Мораль, отдых, семья'};
+  if (focus === 'team') return {id:'team', name:'Командное собрание', icon:'👥', desc:'Доверие и мораль'};
   const a = ATTR_MAP[focus] || ATTR_MAP.physical;
   return {id:a.id, name:a.name, icon:a.icon, desc:`Текущий навык ${Math.round(p.attributes[a.id] || 0)}`};
 }
@@ -881,8 +908,8 @@ function renderTraining(host){
   const plan = ensureTrainingPlan(p);
   const op = trainingOptions();
   const attrs = ATTRS.filter(a => !a.gkOnly || p.position === 'GK');
-  const slot = clamp(uiState.trainingSlot || 0, 0, 2);
-  const days = ['Пн','Ср','Пт'];
+  const slot = clamp(uiState.trainingSlot || 0, 0, 6);
+  const days = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
   const tp = Math.max(0, Math.round(p.trainingPoints || 0));
   const sessions = plan.sessions.map((focus, i) => {
     const info = trainingFocusInfo(focus);
@@ -909,7 +936,7 @@ function renderTraining(host){
 
   host.innerHTML = `
     <div class="page-head">
-      <div><h2>Тренировочный лагерь</h2><p>Три занятия в неделю. Выбери упражнения, следи за усталостью и риском травмы.</p></div>
+      <div><h2>Тренировочный лагерь</h2><p>Семь дней в неделю. Выбери занятие для каждого дня, следи за усталостью и риском травмы.</p></div>
       <button class="btn" onclick="handleAdvance()">Тренироваться и играть →</button>
     </div>
     ${p.injury ? `<div class="injury-card"><span style="font-size:24px">🚑</span><div><b>${esc(p.injury.type)}</b><span>Восстановление: ещё ${p.injury.weeks} нед. Тренировки недоступны.</span></div></div>` : ''}
@@ -917,7 +944,7 @@ function renderTraining(host){
     <div class="potential-card" style="margin-top:10px"><span style="font-size:22px">🧬</span><div><b>${tp} ${pointsWord(tp)} тренировок</b><div class="muted small">Начисляются за каждый матч: минуты, оценка, голы, ассисты и результат. Трать их на прокачку навыков.</div></div></div>
     <div class="two-col">
       <section class="panel">
-        <div class="panel-head"><h3>План недели</h3><span class="muted">${slot+1} из 3 · ${plan.intensity === 'light' ? 'лёгкая' : plan.intensity === 'intense' ? 'интенсивная' : 'обычная'} нагрузка</span></div>
+        <div class="panel-head"><h3>План недели</h3><span class="muted">${slot+1} из 7 · ${plan.intensity === 'light' ? 'лёгкая' : plan.intensity === 'intense' ? 'интенсивная' : 'обычная'} нагрузка</span></div>
         <div class="session-list">${sessions}</div>
         <div class="panel-head" style="margin-top:14px"><h3>Упражнение для занятия ${slot+1}</h3><span class="muted">${days[slot]}</span></div>
         <div class="focus-grid">
@@ -964,13 +991,13 @@ function renderTraining(host){
     </section>`;
 }
 function selectTrainingSlot(index){
-  uiState.trainingSlot = clamp(index, 0, 2);
+  uiState.trainingSlot = clamp(index, 0, 6);
   render();
 }
 function setTrainingSlotFocus(focus){
   const p = S.player;
   const plan = ensureTrainingPlan(p);
-  const slot = clamp(uiState.trainingSlot || 0, 0, 2);
+  const slot = clamp(uiState.trainingSlot || 0, 0, 6);
   plan.sessions[slot] = normalizeTrainingFocus(focus, p.position);
   plan.training = plan.sessions[0];
   saveGame();
@@ -988,10 +1015,10 @@ function autoTrainingPlan(){
     .sort((a,b)=>b.score - a.score)
     .slice(0,3)
     .map(a=>a.id);
-  plan.sessions = ranked;
+  plan.sessions = [...ranked, 'tactics', 'rest', 'agent', 'life'];
   plan.training = ranked[0];
   saveGame();
-  toast('Автоплан: ' + ranked.map(id=>trainingFocusInfo(id).name).join(' · '));
+  toast('Автоплан: ' + plan.sessions.map(id=>trainingFocusInfo(id).name).join(' · '));
   render();
 }
 function setIntensity(level){
@@ -1314,6 +1341,10 @@ function renderTransfers(host){
       <div class="panel-head"><h3>Слухи об интересе</h3><span class="muted">${(S.rumors || []).length}</span></div>
       ${(S.rumors || []).length ? `<div class="news-list">${S.rumors.slice(0,6).map(r=>`<div class="news-item"><span class="news-dot"></span><div>${esc(r.text)}<div class="news-time">${seasonLabel(r.season)} · неделя ${r.week+1}</div></div></div>`).join('')}</div>` : '<div class="empty-small">Пока нет слухов. Играй ярко — и клубы начнут интересоваться.</div>'}
     </section>
+    <section class="panel" style="margin-bottom:16px">
+      <div class="panel-head"><h3>Трансферы мира</h3><span class="muted">${(S.season.worldTransfers || []).length}</span></div>
+      ${(S.season.worldTransfers || []).length ? `<div class="news-list">${S.season.worldTransfers.map(t=>`<div class="news-item"><span class="news-dot"></span><div><b>${esc(t.player)}</b> · ${esc(t.pos)}<div class="news-time">${esc(t.from)} → ${esc(t.to)} · ${esc(t.leagueName || '')}</div></div></div>`).join('')}</div>` : '<div class="empty-small">Клубы пока не провели громких сделок.</div>'}
+    </section>
     <div class="two-col">
       <section class="panel"><div class="panel-head"><h3>История переходов</h3><span class="muted">${S.transfers.length}</span></div>
         ${S.transfers.length ? `<div class="timeline">${S.transfers.map(t=>`<div class="timeline-item"><span class="timeline-dot"></span><div><b>${esc(t.to)}</b> · ${t.type==='loan'?'аренда':'трансфер'}${t.fee?' · '+fmtMoney(t.fee):''}<div class="muted small">${esc(t.from)} → ${esc(t.to)} · ${seasonLabel(t.season)}</div></div></div>`).join('')}</div>` : '<div class="empty-small">Переходов пока не было.</div>'}
@@ -1442,6 +1473,56 @@ function requestTransferUI(){
 /* ============================================================
    NATIONAL TEAM
    ============================================================ */
+function renderNationalTournamentPanel(){
+  const nt = S && S.season ? S.season.nationalTournament : null;
+  if (!nt) return '';
+  if (nt.stage === 'done'){
+    const s = nt.summary || S.season.tournament || {};
+    return `<section class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>${esc(nt.title)}</h3><span class="muted">завершён</span></div>
+      <div class="summary-grid">
+        <div class="summary-row"><span>Победитель</span><b>${esc(s.winner || '—')}</b></div>
+        <div class="summary-row"><span>Твои матчи</span><b>${s.playerMatches || 0}</b></div>
+        <div class="summary-row"><span>Голы / ассисты</span><b>${s.playerGoals || 0} / ${s.playerAssists || 0}</b></div>
+        <div class="summary-row"><span>Твой трофей</span><b class="${s.playerTrophy ? 'pos' : ''}">${s.playerTrophy ? 'да' : '—'}</b></div>
+      </div>
+      ${(s.details || []).length ? `<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:10px">${s.details.map((d,i)=>`<button class="btn small ghost" onclick="openNationalTournamentDetail(${i})">▶ ${esc(d.awayName)} ${d.homeGoals}:${d.awayGoals}</button>`).join('')}</div>` : ''}
+    </section>`;
+  }
+  const g = nt.groups[nt.groupIndex];
+  const standings = g ? natStandings(g) : [];
+  const next = nt.stage === 'group'
+    ? (g ? g.fixtures.find(f => f.player && !f.played) : null)
+    : (nt.koPairs || []).find(p => !p.played && (p.a === nt.playerCountry || p.b === nt.playerCountry));
+  const oppName = next ? (next.a === nt.playerCountry ? next.b : next.a) : null;
+  return `<section class="panel" style="margin-bottom:16px">
+    <div class="panel-head"><h3>${esc(nt.title)}</h3><span class="muted">${nt.stage === 'group' ? 'Групповой этап' : (nt.koStage || 'Плей-офф')}</span></div>
+    <div class="summary-row"><span>Сборная</span><b>${flagOf(nt.playerCountry)} ${esc(nt.playerCountry)}</b></div>
+    ${oppName ? `<div class="summary-row"><span>Следующий матч</span><b>${esc(oppName)}</b></div>` : '<div class="empty-small">Твоя сборная выбыла — можно симулировать остаток.</div>'}
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+      ${oppName ? `<button class="btn small" onclick="playNationalTournamentUI()">▶ Играть матч</button>` : ''}
+      <button class="btn small ghost" onclick="simulateRestNationalUI()">Симулировать остаток</button>
+    </div>
+    ${standings.length ? `<div class="panel-head" style="margin-top:12px"><h3>Группа</h3></div><div class="news-list">${standings.map(r=>`<div class="news-item"><span class="news-dot"></span><div>${esc(r.name)} — ${r.pts} очков · ${r.gf}:${r.ga}</div></div>`).join('')}</div>` : ''}
+    ${(nt.details || []).length ? `<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:10px">${nt.details.map((d,i)=>`<button class="btn small ghost" onclick="openNationalTournamentDetail(${i})">▶ ${esc(d.awayName)} ${d.homeGoals}:${d.awayGoals}</button>`).join('')}</div>` : ''}
+  </section>`;
+}
+function openNationalTournamentDetail(index){
+  const nt = S.season.nationalTournament;
+  const d = nt && nt.details ? nt.details[index] : null;
+  if (!d){ toast('Детали матча недоступны', 'bad'); return; }
+  openMatchViewer(d);
+}
+function playNationalTournamentUI(){
+  const res = playNationalTournamentMatch();
+  toast(res.msg || (res.ok ? 'Матч сборной сыгран' : 'Не удалось сыграть матч'), res.ok ? 'good' : 'bad');
+  if (res.detail) openMatchViewer(res.detail);
+  render();
+}
+function simulateRestNationalUI(){
+  const res = simulateRestNationalTournament();
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  render();
+}
 function renderNational(host){
   const p = S.player;
   const strength = nationOf(p.country);
@@ -1450,6 +1531,7 @@ function renderNational(host){
   const latest = (S.season.summary && S.season.summary.national) || S.season.tournament;
   host.innerHTML = `
     <div class="page-head"><div><h2>Сборная</h2><p>Вызовы, международные матчи, чемпионаты Европы и мира.</p></div></div>
+    ${renderNationalTournamentPanel()}
     <section class="nation-hero">
       <div class="nation-flag">${flagOf(p.country)}</div>
       <div class="nation-info"><h2>Сборная ${esc(p.country)}</h2><p>Сила сборной: ${strength}/100 · твой рейтинг: ${p.overall}</p></div>
@@ -1494,8 +1576,8 @@ function renderNational(host){
 function nextTournament(kind){
   let y = S.season.year;
   for (let i=0;i<8;i++){
-    if (kind==='euro' && y>=2020 && y%4===0) return y;
-    if (kind==='wc' && y>=2022 && y%4===2) return y;
+    if (kind==='euro' && y>=2016 && y%4===0) return y;
+    if (kind==='wc' && y>=2018 && y%4===2) return y;
     y++;
   }
   return '—';
@@ -1771,13 +1853,29 @@ function openContractModal(){
     <label class="field">Продлить на
       <select id="contract-years"><option value="1">1 год</option><option value="2" selected>2 года</option><option value="3">3 года</option><option value="4">4 года</option><option value="5">5 лет</option></select>
     </label>
-    <div class="cost-card">Клуб оценит твою игру, доверие тренера, репутацию и аппетиты агента. Слишком высокие требования могут привести к отказу.</div>
+    <div class="field-row">
+      <label class="field">Бонус за гол, ₴
+        <input id="bonus-goals" type="number" min="0" value="${(p.bonuses||{}).goals||0}">
+      </label>
+      <label class="field">Бонус за ассист, ₴
+        <input id="bonus-assists" type="number" min="0" value="${(p.bonuses||{}).assists||0}">
+      </label>
+    </div>
+    <label class="field">Бонус за трофей, ₴
+      <input id="bonus-trophies" type="number" min="0" value="${(p.bonuses||{}).trophies||0}">
+    </label>
+    <div class="cost-card">Клуб оценит игру, доверие тренера, репутацию и запросы агента. Чем выше бонусы — тем сложнее договориться.</div>
     <button class="btn wide" onclick="submitContract()">Предложить условия</button>`);
 }
 function submitContract(){
   const wage = +($('#contract-wage') ? $('#contract-wage').value : 0);
   const years = +($('#contract-years') ? $('#contract-years').value : 2);
-  const res = renewContract(years, wage);
+  const bonuses = {
+    goals: +($('#bonus-goals') ? $('#bonus-goals').value : 0),
+    assists: +($('#bonus-assists') ? $('#bonus-assists').value : 0),
+    trophies: +($('#bonus-trophies') ? $('#bonus-trophies').value : 0)
+  };
+  const res = renewContract(years, wage, bonuses);
   toast(res.msg, res.ok ? 'good' : 'bad');
   closeModal();
   render();
@@ -1830,6 +1928,11 @@ function openAgentModal(){
     </div>
     <div class="cost-card" style="margin-top:10px">Агент влияет на интерес клубов, переговоры о зарплате и комиссию с контракта.</div>`);
 }
+function coachTalk(topic){
+  const res = talkToCoach(topic);
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  render();
+}
 function handleTerminationRequest(){
   if (!confirm('Попросить клуб расторгнуть контракт? Доверие тренера сильно упадёт.')) return;
   const res = requestContractTermination();
@@ -1858,13 +1961,15 @@ function weeklyNet(){
   const sponsors = p.sponsors.reduce((a,s)=>a+s.weekly,0);
   const upkeep = p.assets.reduce((a,x)=>a+x.upkeep,0);
   const agent = gross*.05;
-  const living = 350 + p.lifestyleScore*12;
+  const familyUpkeep = ((p.life ? p.life.family : 0) || 0) * 800 + (p.life && p.life.relationship === 'married' ? 600 : 0);
+  const living = 350 + p.lifestyleScore*12 + familyUpkeep;
   return {gross, net, sponsors, upkeep, agent, living, change:Math.round(net+sponsors-upkeep-agent-living)};
 }
 function renderLife(host){
   const p = S.player;
   const net = weeklyNet();
-  const assetsValue = p.assets.reduce((a,x)=>a+x.price,0);
+  const investmentsValue = (p.life && p.life.investments ? p.life.investments : []).reduce((a,x)=>a+(x.value||0),0);
+  const assetsValue = p.assets.reduce((a,x)=>a+x.price,0) + investmentsValue;
   const netWorth = p.money + assetsValue*.7;
   const tabs = [['car','Авто'],['house','Недвижимость'],['watch','Часы'],['transport','Транспорт']];
   const items = SHOP_ITEMS.filter(x => x.type === uiState.shopTab);
@@ -1881,6 +1986,37 @@ function renderLife(host){
       </div>
       <section class="panel"><div class="panel-head"><h3>Мои активы</h3><span class="muted">${p.assets.length}</span></div>
         <div class="asset-list">${p.assets.length ? p.assets.map(a=>`<div class="asset-row"><span class="shop-icon">${a.icon}</span><b>${esc(a.name)}</b><span>${fmtMoney(a.upkeep)}/нед</span><button class="btn small ghost" onclick="handleSell('${a.itemId}')">Продать</button></div>`).join('') : '<div class="empty-small">Пока ничего не куплено.</div>'}</div>
+      </section>
+    </div>
+    <div class="life-grid">
+      <section class="panel">
+        <div class="panel-head"><h3>Отношения</h3><span class="muted">${Math.round((p.life||{}).happiness||55)}/100 счастья</span></div>
+        <div class="summary-row"><span>Статус</span><b>${(p.life||{}).relationship==='married'?'Семья':(p.life||{}).relationship==='dating'?'Отношения':'Свободен'}</b></div>
+        ${(p.life||{}).partner?`<div class="summary-row"><span>Партнёр</span><b>${esc(p.life.partner)}</b></div>`:''}
+        <div class="summary-row"><span>Дети</span><b>${(p.life||{}).family||0}</b></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+          ${(p.life||{}).relationship==='none'?`<button class="btn small ghost" onclick="handleStartRelationship()">Начать отношения · 1 000 ₴</button>`:''}
+          ${(p.life||{}).relationship==='dating'?`<button class="btn small gold" onclick="handleMarriage()">Сделать предложение · 20 000 ₴</button>`:''}
+          ${(p.life||{}).relationship==='married'?`<button class="btn small ghost" onclick="handleChild()">Завести ребёнка · 5 000 ₴</button>`:''}
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h3>Инвестиции</h3><span class="muted">${fmtMoney(investmentsValue)}</span></div>
+        ${(p.life.investments||[]).length ? (p.life.investments||[]).map((inv,i)=>`<div class="summary-row"><span>${inv.icon} ${esc(inv.name)}</span><b>${fmtMoney(inv.value)} <button class="link-btn" onclick="handleSellInvestment(${i})">продать</button></b></div>`).join('') : '<div class="empty-small">Пока нет инвестиций.</div>'}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+          <button class="btn small ghost" onclick="handleInvestment('stocks')">📈 Акции · 10 000 ₴</button>
+          <button class="btn small ghost" onclick="handleInvestment('crypto')">₿ Крипта · 5 000 ₴</button>
+          <button class="btn small ghost" onclick="handleInvestment('business')">🏢 Бизнес · 50 000 ₴</button>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h3>Благотворительность</h3><span class="muted">${fmtMoney((p.life||{}).charity||0)}</span></div>
+        <p class="muted small" style="line-height:1.55">Помогай фондам и детским академиям — это повышает репутацию и любовь фанатов.</p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+          <button class="btn small ghost" onclick="handleCharity(10000)">10 000 ₴</button>
+          <button class="btn small ghost" onclick="handleCharity(50000)">50 000 ₴</button>
+          <button class="btn small ghost" onclick="handleCharity(100000)">100 000 ₴</button>
+        </div>
       </section>
     </div>
     <div class="tabs">${tabs.map(([id,label])=>`<button class="tab ${uiState.shopTab===id?'active':''}" onclick="setShopTab('${id}')">${label}</button>`).join('')}</div>
@@ -1912,10 +2048,68 @@ function handleVacation(id){
   toast(res.msg, res.ok ? 'good' : 'bad');
   render();
 }
+function handleStartRelationship(){
+  const res = startRelationship();
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  render();
+}
+function handleMarriage(){
+  const res = proposeMarriage();
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  render();
+}
+function handleChild(){
+  const res = haveChild();
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  render();
+}
+function handleInvestment(type){
+  const res = makeInvestment(type);
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  render();
+}
+function handleSellInvestment(index){
+  const res = sellInvestment(index);
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  render();
+}
+function handleCharity(amount){
+  const res = donateCharity(amount);
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  render();
+}
 
 /* ============================================================
    CAREER
    ============================================================ */
+function hallOfFameStatus(){
+  const p = S.player, score = legacyScore();
+  if (score >= 180 || p.awards.filter(a => a.name.includes('Золотой мяч')).length >= 3) return {tier:'Легенда', icon:'👑', score, desc:'Твоё имя уже вписено в историю мирового футбола.'};
+  if (score >= 100) return {tier:'Зал славы', icon:'🏛️', score, desc:'Ты в Зале славы. Трофеи и награды говорят сами за себя.'};
+  if (score >= 50) return {tier:'Звезда', icon:'⭐', score, desc:'Ты звезда. До Зала славы осталось совсем немного.'};
+  return {tier:'Восходящая звезда', icon:'🌱', score, desc:'Карьера только набирает обороты. Впереди большие цели.'};
+}
+function hallOfFameHTML(){
+  const p = S.player, st = hallOfFameStatus(), r = p.records || {};
+  const records = [
+    ['Голов за сезон', r.seasonGoals || 0, 25],
+    ['Ассистов за сезон', r.seasonAssists || 0, 20],
+    ['Голов за карьеру', p.stats.career.goals || 0, 300],
+    ['Трофеев', p.trophies.length, 10],
+    ['Наград', p.awards.length, 5]
+  ];
+  return `<div class="hof-head"><span class="hof-icon">${st.icon}</span><div><b>${st.tier}</b><span>legacy score ${st.score} · ${esc(st.desc)}</span></div></div>
+  <div class="record-list">${records.map(([n,v,t]) => `<div class="record-row"><span>${n}</span><b>${v}</b><small>${v >= t ? 'рекорд' : 'до рекорда ' + (t - v)}</small></div>`).join('')}</div>`;
+}
+function openHallOfFame(){
+  openModal(`<div class="modal-head"><div><div class="kicker">История</div><h3>Зал славы</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>${hallOfFameHTML()}<div class="cost-card" style="margin-top:12px">Рекорды обновляются по итогам сезонов. Легенда — это 180+ legacy score или 3 «Золотых мяча».</div>`);
+}
+function careerChartHTML(){
+  const hist = (S.player.stats.history || []).slice(-8);
+  if (!hist.length) return '<div class="empty-small">График появится после первого завершённого сезона.</div>';
+  const max = Math.max(1, ...hist.map(h => Math.max(h.goals || 0, h.assists || 0)));
+  return `<div class="career-chart">${hist.map(h => `<div class="cc-col"><div class="cc-bars"><i style="height:${((h.goals||0)/max*100).toFixed(1)}%"></i><i style="height:${((h.assists||0)/max*100).toFixed(1)}%"></i></div><span>${seasonLabel(h.year)}</span></div>`).join('')}</div><div class="career-chart-legend"><span><i class="g"></i>Голы</span><span><i class="a"></i>Ассисты</span></div>`;
+}
 function seasonHistoryRows(){
   const hist = (S.player.stats.history || []).slice().reverse();
   if (!hist.length) return '<div class="empty-small">Первый сезон ещё не завершён.</div>';
@@ -1936,6 +2130,8 @@ function renderCareer(host){
       <div class="stat-box"><span>Средняя оценка</span><b>${avg?avg.toFixed(2):'—'}</b><small>MOTM: ${c.motm}</small></div>
       <div class="stat-box"><span>Трофеи / награды</span><b>${p.trophies.length} / ${p.awards.length}</b><small>сборная: ${p.national.caps} матчей</small></div>
     </div>
+    <section class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>График карьеры</h3><span class="muted">голы · ассисты</span></div>${careerChartHTML()}</section>
+    <section class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>Зал славы</h3><button class="link-btn" onclick="openHallOfFame()">Подробнее →</button></div>${hallOfFameHTML()}</section>
     <div class="two-col">
       <section class="panel"><div class="panel-head"><h3>По сезонам</h3><span class="muted">${p.stats.history.length} сезонов</span></div>${seasonHistoryRows()}</section>
       <div style="display:flex;flex-direction:column;gap:14px">
@@ -2030,7 +2226,15 @@ function renderRetirement(){
     <section class="panel" style="margin-top:16px">
       <div class="panel-head"><h3>Жизнь после футбола</h3></div>
       ${p.postCareer
-        ? `<div class="event-item good"><b>${p.postCareer.icon} ${esc(p.postCareer.title)}</b><div>${esc(p.postCareer.desc)}</div></div>`
+        ? `<div class="event-item good"><b>${p.postCareer.icon} ${esc(p.postCareer.title)}</b><div>${esc(p.postCareer.desc)}${p.postCareer.clubName ? ' Клуб: ' + esc(p.postCareer.clubName) + '.' : ''}</div></div>
+          <div class="summary-grid" style="margin-top:10px">
+            <div class="summary-row"><span>Сезонов после карьеры</span><b>${(p.postCareer.seasons||[]).length}</b></div>
+            <div class="summary-row"><span>Доход</span><b>${fmtMoney(p.postCareer.income||0)}</b></div>
+            <div class="summary-row"><span>Трофеи</span><b>${p.postCareer.trophies||0}</b></div>
+            <div class="summary-row"><span>Репутация</span><b>+${p.postCareer.reputation||0}</b></div>
+          </div>
+          <button class="btn gold" style="margin-top:12px" onclick="simulatePostCareerUI()">Прожить сезон →</button>
+          ${(p.postCareer.seasons||[]).length ? `<div class="news-list" style="margin-top:12px">${p.postCareer.seasons.slice(-6).reverse().map(s=>`<div class="news-item"><span class="news-dot"></span><div>${esc(s.line)}<div class="news-time">+${fmtMoney(s.income)}</div></div></div>`).join('')}</div>` : ''}`
         : `<div class="pick-grid">${Object.entries(POST_CAREER).map(([id,o])=>`<button class="pick-card" onclick="selectPostCareer('${id}')"><span>${o.icon}</span><b>${esc(o.title)}</b><small>${esc(o.desc)}</small></button>`).join('')}</div>`}
     </section>
     <div style="display:flex;gap:10px;justify-content:center;margin:24px 0 10px;flex-wrap:wrap">
@@ -2046,6 +2250,11 @@ function renderRetirement(){
 }
 function selectPostCareer(role){
   const res = choosePostCareer(role);
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  renderRetirement();
+}
+function simulatePostCareerUI(){
+  const res = simulatePostCareerSeason();
   toast(res.msg, res.ok ? 'good' : 'bad');
   renderRetirement();
 }
@@ -2067,8 +2276,32 @@ function handleAdvance(){
   render();
   if (res.summary) showWeeklySummary(res.summary, res.seasonSummary);
 }
+function handleBecomeFreeAgent(){
+  if (!confirm('Расторгнуть контракт и стать свободным агентом? Клуб покинет тебя без компенсации.')) return;
+  const res = becomeFreeAgent();
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  if (res.ok) render();
+}
+function openFreeAgentModal(){
+  const p = S.player;
+  const offers = p.freeAgentOffers || [];
+  openModal(`<div class="modal-head"><div><div class="kicker">Свободный агент</div><h3>Выбери новый клуб</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
+    ${offers.length ? `<div class="news-list">${offers.map((o,i)=>`<div class="sponsor-card"><span class="sponsor-logo" style="font-size:9px">${clubBadge(o.club,38)}</span><div class="sponsor-info"><b>${esc(o.club.name)}</b><span>${esc(o.club.leagueName)} · ${fmtMoney(o.wage)}/нед · ${o.roleLabel} · ${o.years} г.</span></div><button class="btn small" onclick="signFreeAgentUI(${i})">Подписать</button></div>`).join('')}</div>` : '<div class="empty-small">Предложений пока нет. Попроси агента найти варианты.</div>'}
+    <div class="cost-card" style="margin-top:12px">Подписание свободного агента не требует трансферной суммы. Зарплата и роль зависят от клуба.</div>`);
+}
+function signFreeAgentUI(index){
+  const res = signFreeAgent(index);
+  toast(res.msg, res.ok ? 'good' : 'bad');
+  if (res.ok){ closeModal(); view='hub'; render(); }
+}
 function handleStartSeason(){
   if (!S || S.season.phase !== 'offseason') return;
+  if (S.player.freeAgent){ openFreeAgentModal(); return; }
+  if (S.season.nationalTournament && S.season.nationalTournament.stage !== 'done'){
+    toast('Сначала заверши турнир сборной', 'bad');
+    view = 'national'; render();
+    return;
+  }
   const offers = (S.season.offers || []).length;
   openModal(`
     <div class="modal-head"><div><div class="kicker">новый сезон ${seasonLabel(S.season.year + 1)}</div><h3>С чего начнём?</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
@@ -2102,6 +2335,7 @@ function trainingSummary(tr){
       if (s.focus === 'tactics') return 'Тактика +форма';
       if (s.focus === 'agent') return 'Агент: слухи';
       if (s.focus === 'life') return 'Личная жизнь';
+      if (s.focus === 'team') return 'Собрание команды';
       return `${s.name} +${(s.gain || 0).toFixed(2)}`;
     });
     return `Тренировки: ${parts.join(' · ')}${tr.injured ? ' · травма!' : ''}`;
