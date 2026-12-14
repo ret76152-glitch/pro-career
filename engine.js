@@ -274,6 +274,35 @@ function initSeason(year){
   };
   S.season.calendar = buildCalendar();
   S.sponsorOffers = [];
+  S.season.cwc = null;
+  S.season.uefa = null;
+  S.season.intercontinental = null;
+  S.season.intercontinentalOpponent = null;
+  const U = S.season.ucl;
+  if (year % 4 === 1){
+    const eu = (U && U.teams ? U.teams.slice(0, 8) : []);
+    const others = CLUBS.filter(c => ['bra','arg','sau','usa'].includes(c.leagueId))
+      .sort((a,b) => b.prestige - a.prestige).slice(0, 8).map(c => c.id);
+    let ids = [...new Set([...eu, ...others])].slice(0, 16);
+    if (p.clubId && !ids.includes(p.clubId) && currentClub() && currentClub().prestige >= 82){
+      ids[ids.length - 1] = p.clubId;
+    }
+    CLUBS.slice().sort((a,b) => b.prestige - a.prestige).forEach(c => {
+      if (ids.length < 16 && !ids.includes(c.id)) ids.push(c.id);
+    });
+    S.season.cwc = makeKnockoutTournament('Клубный чемпионат мира', ids, 'cwc', 'cwc');
+  }
+  const euroLeagues = ['eng','esp','ita','ger','fra','por','ned','tur','ukr','rus'];
+  const uclSet = new Set(U && U.teams ? U.teams : []);
+  let uefaPool = CLUBS.filter(c => euroLeagues.includes(c.leagueId) && !uclSet.has(c.id))
+    .sort((a,b) => b.prestige - a.prestige).slice(0, 32).map(c => c.id);
+  const playerClub = currentClub();
+  const playerInUCL = U && U.teams ? U.teams.includes(p.clubId) : false;
+  if (playerClub && euroLeagues.includes(playerClub.leagueId) && !playerInUCL && !uefaPool.includes(p.clubId)){
+    uefaPool[uefaPool.length - 1] = p.clubId;
+  }
+  S.season.uefa = makeKnockoutTournament('Кубок УЕФА', uefaPool, 'uefa', 'uefa');
+  S.season.uefa.playerClubId = uefaPool.includes(p.clubId) ? p.clubId : null;
   // Трансферное окно перед сезоном: составы лиги меняются, лучшие переходы попадают в новости.
   logSeasonTransfers(year);
   const clubNow = currentClub();
@@ -285,6 +314,10 @@ function initSeason(year){
 function buildCalendar(){
   const weeks = [];
   for (let i=0;i<4;i++) weeks.push({type:'preseason', label:'Предсезонка'});
+  // Клубный чемпионат мира — раз в 4 года, перед стартом лиги.
+  if (S.season && S.season.year % 4 === 1){
+    for (let i=0;i<4;i++) weeks.push({type:'cwc', round:i+1, label:'Клубный ЧМ'});
+  }
 
   const R = S.season && S.season.league ? S.season.league.fixtures.length : 30;
   const league = S.season ? LEAGUE_BY_ID[S.season.leagueId] : null;
@@ -324,6 +357,7 @@ function buildCalendar(){
     if (intlAfter.includes(r)) weeks.push({type:'intl', label:'Сборная'});
   }
   weeks.push({type:'uclFinal', label:'Финал Лиги чемпионов'});
+  weeks.push({type:'intercontinental', label:'Межконтинентальный кубок'});
   return weeks;
 }
 function makeFixtures(ids){
@@ -396,6 +430,65 @@ function initCup(leagueId){
     ties: [],
     winner: null
   };
+}
+/* ---------------- secondary club tournaments ---------------- */
+function makeKnockoutTournament(name, teamIds, comp, trophyType){
+  const teams = teamIds.slice();
+  return {
+    name, comp, trophyType,
+    teams,
+    round: 0,
+    totalRounds: Math.ceil(Math.log2(Math.max(2, teams.length))),
+    ties: [],
+    details: [],
+    winner: null
+  };
+}
+function simulateKnockoutRound(T, playerClubId){
+  if (!T || T.winner) return [];
+  const teams = T.teams.slice();
+  const pairs = [];
+  for (let i=0;i<teams.length;i+=2) pairs.push([teams[i], teams[i+1] || null]);
+  const winners = [], playerMatches = [];
+  pairs.forEach(([aId, bId]) => {
+    if (!bId){ winners.push(aId); return; }
+    const a = CLUB_BY_ID[aId], b = CLUB_BY_ID[bId];
+    if (!a || !b){ if (a) winners.push(aId); return; }
+    let sa, sb, pm = null;
+    const involves = playerClubId && (aId === playerClubId || bId === playerClubId);
+    if (involves){
+      const playerIsA = playerClubId === aId;
+      const opp = playerIsA ? b : a;
+      pm = playMatch(T.comp, opp, Math.random() < .5, dateLabel(S.season.dateISO));
+      if (playerIsA){ sa = pm.gf; sb = pm.ga; } else { sa = pm.ga; sb = pm.gf; }
+      playerMatches.push(pm);
+      if (pm.detail) T.details.push(pm.detail);
+    } else {
+      const r = simulateAbstract(a, b, Math.random() < .5);
+      sa = r.gf; sb = r.ga;
+    }
+    let winner;
+    if (sa > sb) winner = aId;
+    else if (sb > sa) winner = bId;
+    else winner = Math.random() < .5 ? aId : bId;
+    winners.push(winner);
+    T.ties.push({round:T.round, a:aId, b:bId, sa, sb, winner});
+  });
+  T.teams = winners;
+  T.round++;
+  if (T.teams.length === 1){
+    T.winner = T.teams[0];
+    addNews(`${T.name}: победитель — ${CLUB_BY_ID[T.winner].name}.`, 'good');
+    if (T.winner === playerClubId) addTrophy(T.name, T.trophyType);
+  }
+  return playerMatches;
+}
+function tournamentPairForPlayer(T){
+  if (!T || T.winner || !T.teams) return null;
+  const idx = T.teams.findIndex(id => id === S.player.clubId);
+  if (idx < 0) return null;
+  const partner = idx % 2 === 0 ? T.teams[idx+1] : T.teams[idx-1];
+  return partner ? CLUB_BY_ID[partner] : null;
 }
 function createUCL(year, playerClubId){
   const europeanLeagues = ['eng','esp','ita','ger','fra','por','ned','tur','ukr','rus'];
@@ -1164,8 +1257,10 @@ function choosePostCareer(role){
 /* ---------------- misc ---------------- */
 function addTrophy(name, type){
   S.player.trophies.push({season: S.season.year, name, type});
-  S.player.reputation = clamp(S.player.reputation + (type === 'ucl' ? 5 : type === 'world' || type === 'euro' ? 4 : 2), 0, 100);
-  addFollowers(type === 'ucl' ? 300000 : type === 'world' ? 450000 : type === 'euro' ? 250000 : 60000, .5);
+  const rep = type === 'ucl' || type === 'cwc' ? 5 : type === 'intercontinental' ? 4 : type === 'world' || type === 'euro' ? 4 : type === 'uefa' ? 3 : 2;
+  S.player.reputation = clamp(S.player.reputation + rep, 0, 100);
+  const fans = type === 'ucl' ? 300000 : type === 'cwc' ? 350000 : type === 'intercontinental' ? 280000 : type === 'world' ? 450000 : type === 'euro' ? 250000 : type === 'uefa' ? 160000 : 60000;
+  addFollowers(fans, .5);
   addNews(`Трофей: ${name}.`, 'good');
 }
 function addAward(name){
@@ -1550,8 +1645,9 @@ function playMatch(comp, opponent, home, dateStr){
       Math.max(0, Math.round((rating - 6.2) * 3)) +
       goals * 3 + assists * 2 + (motm ? 3 : 0) +
       (gf > ga ? 2 : gf === ga ? 1 : 0);
-    if (comp === 'ucl') pts += 2;
-    else if (comp === 'cup') pts += 1;
+    if (comp === 'ucl' || comp === 'cwc') pts += 2;
+    else if (comp === 'cup' || comp === 'uefa') pts += 1;
+    else if (comp === 'intercontinental') pts += 3;
     if (isFriendly) pts = Math.max(1, Math.round(pts * .5));
     trainingPoints = awardTrainingPoints(pts);
   } else if (reserve){
@@ -2243,15 +2339,43 @@ function advanceWeek(){
   if (summary.training.healed) summary.events.push({kind:'good', text:'Восстановление после травмы завершено.'});
   if (cal.type === 'league'){
     summary.matches.push(...simulateLeagueRound());
-    if (cal.cup) summary.matches.push(...simulateCupRound());
+    if (cal.cup){
+      summary.matches.push(...simulateCupRound());
+      if (S.season.uefa && !S.season.uefa.winner){
+        summary.matches.push(...simulateKnockoutRound(S.season.uefa, S.season.uefa.playerClubId));
+      }
+    }
     if (cal.ucl) summary.matches.push(...simulateUCLWeek(cal.ucl));
+  } else if (cal.type === 'cwc'){
+    if (S.season.cwc) summary.matches.push(...simulateKnockoutRound(S.season.cwc, S.player.clubId));
   } else if (cal.type === 'intl'){
     const nm = simulateInternational();
     if (nm.called){
       summary.matches.push({...nm, comp:'national', home:true, opponent:nm.opponent});
     }
+  } else if (cal.type === 'intercontinental'){
+    const U = S.season.ucl;
+    if (U && U.winner === S.player.clubId && !S.season.intercontinental){
+      const oppNames = ['Бока Хуниорс','Ривер Плейт','Фламенго','Палмейрас'];
+      const opponentId = S.season.intercontinentalOpponent || pick(oppNames.map(n => (clubByName(n) || {}).id).filter(Boolean));
+      S.season.intercontinentalOpponent = opponentId;
+      const opp = CLUB_BY_ID[opponentId];
+      if (opp){
+        const pm = playMatch('intercontinental', opp, true, dateLabel(S.season.dateISO));
+        const won = pm.gf > pm.ga;
+        S.season.intercontinental = {opponent:opp.name, gf:pm.gf, ga:pm.ga, won, detail:pm.detail};
+        if (won) addTrophy('Межконтинентальный кубок', 'intercontinental');
+        addNews(`Межконтинентальный кубок: ${currentClub().name} ${pm.gf}:${pm.ga} ${opp.name}.`, won ? 'good' : 'info');
+        summary.matches.push(pm);
+      }
+    } else {
+      S.season.intercontinental = {skipped:true};
+    }
   } else if (cal.type === 'uclFinal'){
     summary.matches.push(...simulateUCLWeek('final'));
+    if (S.season.uefa && !S.season.uefa.winner){
+      summary.matches.push(...simulateKnockoutRound(S.season.uefa, S.season.uefa.playerClubId));
+    }
   } else if (cal.type === 'preseason'){
     const tour = S.season.tour;
     const tm = tour && tour.matches.find(x => x.week === S.season.weekIndex);
@@ -2392,6 +2516,9 @@ function endSeason(){
     champion: champion ? CLUB_BY_ID[champion.clubId].name : '—',
     cupWinner: cupWinnerId ? CLUB_BY_ID[cupWinnerId].name : '—',
     uclWinner: uclWinnerId ? CLUB_BY_ID[uclWinnerId].name : '—',
+    cwcWinner: S.season.cwc && S.season.cwc.winner ? CLUB_BY_ID[S.season.cwc.winner].name : '—',
+    uefaWinner: S.season.uefa && S.season.uefa.winner ? CLUB_BY_ID[S.season.uefa.winner].name : '—',
+    intercontinental: S.season.intercontinental || null,
     national,
     awards,
     records: newRecords,
@@ -2620,8 +2747,9 @@ function startNewSeason(mode){
   recalcValue();
   initSeason(S.season.year);
   if (mode === 'league'){
-    S.season.weekIndex = 4;
-    S.season.dateISO = addDaysISO(`${S.season.year}-07-01`, 28);
+    const firstLeague = S.season.calendar.findIndex(c => c.type === 'league');
+    S.season.weekIndex = firstLeague >= 0 ? firstLeague : 4;
+    S.season.dateISO = addDaysISO(`${S.season.year}-07-01`, S.season.weekIndex * 7);
     addNews('Сезон начат сразу с первого тура — предсезонка пропущена.', 'info');
   } else {
     addNews(`Стартовал сезон ${seasonLabel(S.season.year)} с предсезонной подготовки.`, 'good');
@@ -2633,7 +2761,7 @@ function legacyScore(){
   if (!S) return 0;
   const p = S.player, c = p.stats.career;
   const trophyPoints = p.trophies.reduce((a,t) =>
-    a + (t.type === 'ucl' ? 30 : t.type === 'world' ? 36 : t.type === 'euro' ? 26 : t.type === 'league' ? 16 : 9), 0);
+    a + (t.type === 'ucl' ? 30 : t.type === 'cwc' ? 26 : t.type === 'intercontinental' ? 22 : t.type === 'uefa' ? 18 : t.type === 'world' ? 36 : t.type === 'euro' ? 26 : t.type === 'league' ? 16 : 9), 0);
   const awardPoints = p.awards.reduce((a,x) =>
     a + (x.name.includes('Золотой мяч') ? 28 : x.name.includes('Golden Boy') ? 14 : 9), 0);
   return Math.round(trophyPoints + awardPoints + c.goals*.35 + c.assists*.2 + c.apps*.15 + p.reputation*1.5 + totalFollowers(p)/50000);

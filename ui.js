@@ -113,7 +113,7 @@ function statBar(label, value, color){
   return `<div class="mini-bar-row"><span>${label}</span><div class="mini-bar"><i class="${color}" style="width:${clamp(value,0,100)}%"></i></div><b>${Math.round(value)}</b></div>`;
 }
 function compLabel(comp){
-  return {league:'Лига', cup:'Кубок', ucl:'Лига чемпионов', national:'Сборная', friendly:'Товарищеский'}[comp] || comp;
+  return {league:'Лига', cup:'Кубок', ucl:'Лига чемпионов', national:'Сборная', friendly:'Товарищеский', cwc:'Клубный ЧМ', uefa:'Кубок УЕФА', intercontinental:'Межконтинентальный'}[comp] || comp;
 }
 function roleLabel(status){
   return {academy:'Академия', rotation:'Ротация', starter:'Основа', star:'Звезда'}[status] || 'Ротация';
@@ -368,6 +368,8 @@ function weekStatus(){
   let label = cal.type === 'preseason' ? 'Предсезонка'
     : cal.type === 'intl' ? 'Сборная'
     : cal.type === 'uclFinal' ? 'Финал ЛЧ'
+    : cal.type === 'cwc' ? 'Клубный ЧМ'
+    : cal.type === 'intercontinental' ? 'Межконтинентальный кубок'
     : 'Тур ' + cal.round;
   if (cal.ucl){
     const ucl = {league:'ЛЧ · общий этап', playoff:'ЛЧ · плей-офф', r16:'ЛЧ · 1/8', qf:'ЛЧ · 1/4', sf:'ЛЧ · 1/2'}[cal.ucl];
@@ -465,6 +467,21 @@ function nextMatchInfo(){
       calendar: cal0
     };
   }
+  if (cal0 && cal0.type === 'cwc' && S.season.cwc && !S.season.cwc.winner){
+    const opp = tournamentPairForPlayer(S.season.cwc);
+    if (opp) return {opponent:opp, home:true, comp:'cwc', cwc:true, date:dateLabel(S.season.dateISO), calendar:cal0};
+  }
+  if (cal0 && cal0.type === 'intercontinental' && S.season.ucl && S.season.ucl.winner === S.player.clubId){
+    let id = S.season.intercontinentalOpponent;
+    if (!id){
+      const names = ['Бока Хуниорс','Ривер Плейт','Фламенго','Палмейрас'];
+      id = (clubByName(pick(names)) || {}).id;
+      S.season.intercontinentalOpponent = id;
+      saveGame();
+    }
+    const opp = CLUB_BY_ID[id];
+    if (opp) return {opponent:opp, home:true, comp:'intercontinental', inter:true, date:dateLabel(S.season.dateISO), calendar:cal0};
+  }
   const L = S.season.league;
   if (!L) return null;
   const fixtures = L.fixtures[L.round];
@@ -494,6 +511,20 @@ function renderNextMatch(){
       </div>
       <div class="nm-actions">
         <span class="nm-tag">Тур</span>
+        ${currentWeekHasClubMatch() ? `<button class="btn small" onclick="handlePlayMatch()">▶ Играть матч</button>` : ''}
+      </div>
+    </div>`;
+  }
+  if (nm.cwc || nm.inter){
+    const title = nm.cwc ? 'Клубный чемпионат мира' : 'Межконтинентальный кубок';
+    return `<div class="next-match">
+      <div>
+        <div class="nm-kicker">${title}</div>
+        <div class="nm-teams">${clubBadge(currentClub(), 28)} <span>${esc(currentClub().name)}</span><span class="nm-vs">vs</span>${clubBadge(nm.opponent, 28)} <span>${esc(nm.opponent.name)}</span></div>
+        <div class="nm-meta">${esc(nm.date)} · ${nm.cwc ? 'турнир клубов' : 'финал чемпионов'} · 🏆 трофей на кону</div>
+      </div>
+      <div class="nm-actions">
+        <span class="nm-tag">${nm.cwc ? 'КЧМ' : 'МК'}</span>
         ${currentWeekHasClubMatch() ? `<button class="btn small" onclick="handlePlayMatch()">▶ Играть матч</button>` : ''}
       </div>
     </div>`;
@@ -996,11 +1027,15 @@ function fixtureDate(roundNo){
   return shortDate(addDaysISO(`${S.season.year}-07-01`, idx*7));
 }
 function renderMatches(host){
-  const tabs = [['fixtures','Календарь'],['table','Таблица'],['leaders','Лидеры'],['news','Новости'],['cup','Кубок'],['ucl','Лига чемпионов'],['tour','Тур'],['log','Мои матчи']];
+  const tabs = [['fixtures','Календарь'],['table','Таблица'],['leaders','Лидеры'],['news','Новости'],['cup','Кубок'],['ucl','Лига чемпионов']];
+  if (S.season.cwc) tabs.push(['cwc', 'Клубный ЧМ']);
+  if (S.season.uefa) tabs.push(['uefa', 'Кубок УЕФА']);
+  if (S.season.intercontinental) tabs.push(['inter', 'Межконтинентальный']);
+  tabs.push(['tour','Тур'],['log','Мои матчи']);
   host.innerHTML = `
     <div class="page-head"><div><h2>Матчи</h2><p>Результаты, турнирные таблицы и полная статистика игрока. Матчи симулируются автоматически.</p></div></div>
     <div class="tabs">${tabs.map(([id,label])=>`<button class="tab ${uiState.matchTab===id?'active':''}" onclick="setMatchTab('${id}')">${label}</button>`).join('')}</div>
-    <div id="match-body">${uiState.matchTab==='table'?matchesTable():uiState.matchTab==='leaders'?matchesLeaders():uiState.matchTab==='news'?matchesNews():uiState.matchTab==='cup'?matchesCup():uiState.matchTab==='ucl'?matchesUCL():uiState.matchTab==='tour'?matchesTour():uiState.matchTab==='log'?matchesLog():matchesFixtures()}</div>`;
+    <div id="match-body">${uiState.matchTab==='table'?matchesTable():uiState.matchTab==='leaders'?matchesLeaders():uiState.matchTab==='news'?matchesNews():uiState.matchTab==='cup'?matchesCup():uiState.matchTab==='ucl'?matchesUCL():uiState.matchTab==='cwc'?matchesCWC():uiState.matchTab==='uefa'?matchesUEFA():uiState.matchTab==='inter'?matchesIntercontinental():uiState.matchTab==='tour'?matchesTour():uiState.matchTab==='log'?matchesLog():matchesFixtures()}</div>`;
 }
 function matchesFixtures(){
   const L = S.season.league;
@@ -1102,6 +1137,50 @@ function matchesCup(){
   }).join('');
   return `<section class="panel"><div class="panel-head"><h3>Кубок страны</h3><span class="muted">${C.winner?'победитель: '+esc(CLUB_BY_ID[C.winner].name):'в борьбе'}</span></div>
     <div class="bracket">${rounds}</div></section>`;
+}
+function tournamentRoundName(round, total){
+  return {5:'1/16 финала',4:'1/8 финала',3:'1/4 финала',2:'1/2 финала',1:'Финал'}[total - round] || `Раунд ${round + 1}`;
+}
+function knockoutBracketHTML(T){
+  if (!T) return '';
+  const total = T.totalRounds || 4;
+  return `<div class="bracket">${Array.from({length:total}, (_, ri) => {
+    const ties = (T.ties || []).filter(t => t.round === ri);
+    return `<div class="bracket-round"><h4>${tournamentRoundName(ri, total)}</h4>${ties.length ? ties.map(t => {
+      const a = CLUB_BY_ID[t.a], b = CLUB_BY_ID[t.b];
+      const me = t.a === S.player.clubId || t.b === S.player.clubId;
+      return `<div class="bracket-tie ${me ? 'me' : ''}"><b>${esc(a ? a.name : '—')}</b> ${t.sa}:${t.sb} <b>${esc(b ? b.name : '—')}</b><br><span class="muted small">проходит: ${esc((CLUB_BY_ID[t.winner] || {}).name || '—')}</span></div>`;
+    }).join('') : '<div class="muted small">Ожидание жеребьёвки</div>'}</div>`;
+  }).join('')}</div>`;
+}
+function tournamentDetailsButtons(T, kind){
+  if (!T || !(T.details || []).length) return '';
+  return `<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:12px">${T.details.map((d,i)=>`<button class="btn small ghost" onclick="openTournamentDetail('${kind}',${i})">▶ ${esc(d.playerSide==='home'?d.awayName:d.homeName)} ${d.homeGoals}:${d.awayGoals}</button>`).join('')}</div>`;
+}
+function matchesCWC(){
+  const T = S.season.cwc;
+  if (!T) return '<div class="empty-state">Клубный чемпионат мира в этом сезоне не проводится.</div>';
+  return `<section class="panel"><div class="panel-head"><h3>Клубный чемпионат мира</h3><span class="muted">${T.winner ? 'победитель: ' + esc(CLUB_BY_ID[T.winner].name) : 'раунд ' + (T.round + 1) + ' из ' + T.totalRounds}</span></div>${knockoutBracketHTML(T)}${tournamentDetailsButtons(T, 'cwc')}</section>`;
+}
+function matchesUEFA(){
+  const T = S.season.uefa;
+  if (!T) return '<div class="empty-state">Кубок УЕФА в этом сезоне не проводится.</div>';
+  return `<section class="panel"><div class="panel-head"><h3>Кубок УЕФА</h3><span class="muted">${T.winner ? 'победитель: ' + esc(CLUB_BY_ID[T.winner].name) : 'раунд ' + (T.round + 1) + ' из ' + T.totalRounds}</span></div>${knockoutBracketHTML(T)}${tournamentDetailsButtons(T, 'uefa')}</section>`;
+}
+function matchesIntercontinental(){
+  const I = S.season.intercontinental;
+  if (!I) return '<div class="empty-state">Межконтинентальный кубок ещё не разыгран.</div>';
+  if (I.skipped) return '<div class="empty-state">Твой клуб не участвовал: для этого нужно выиграть Лигу чемпионов.</div>';
+  return `<section class="panel"><div class="panel-head"><h3>Межконтинентальный кубок</h3><span class="muted">${I.won ? 'победа' : 'поражение'}</span></div>
+    <div class="summary-row"><span>${esc(currentClub() ? currentClub().name : 'Клуб')} — ${esc(I.opponent)}</span><b class="${I.won ? 'pos' : 'neg'}">${I.gf}:${I.ga}</b></div>
+    ${I.detail ? `<button class="btn small ghost" style="margin-top:10px" onclick="openMatchViewer(S.season.intercontinental.detail)">▶ Смотреть матч</button>` : ''}
+  </section>`;
+}
+function openTournamentDetail(kind, idx){
+  const T = kind === 'cwc' ? S.season.cwc : kind === 'uefa' ? S.season.uefa : null;
+  const d = T && T.details ? T.details[idx] : null;
+  if (!d){ toast('Детали матча недоступны', 'bad'); return; }
+  openMatchViewer(d);
 }
 function matchesUCL(){
   const U = S.season.ucl;
@@ -1861,7 +1940,7 @@ function renderCareer(host){
       <section class="panel"><div class="panel-head"><h3>По сезонам</h3><span class="muted">${p.stats.history.length} сезонов</span></div>${seasonHistoryRows()}</section>
       <div style="display:flex;flex-direction:column;gap:14px">
         <section class="panel"><div class="panel-head"><h3>Трофеи</h3><span class="muted">${p.trophies.length}</span></div>
-          ${p.trophies.length ? `<div class="trophy-grid">${p.trophies.slice().reverse().map(t=>`<div class="trophy-card"><span class="trophy-icon">${t.type==='ucl'?'🏆':t.type==='world'?'🌍':t.type==='euro'?'🇪🇺':t.type==='league'?'🥇':'🏅'}</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Трофеев пока нет.</div>'}
+          ${p.trophies.length ? `<div class="trophy-grid">${p.trophies.slice().reverse().map(t=>`<div class="trophy-card"><span class="trophy-icon">${t.type==='ucl'?'🏆':t.type==='cwc'?'🌍':t.type==='intercontinental'?'🌐':t.type==='uefa'?'🏆':t.type==='world'?'🌍':t.type==='euro'?'🇪🇺':t.type==='league'?'🥇':'🏅'}</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Трофеев пока нет.</div>'}
         </section>
         <section class="panel"><div class="panel-head"><h3>Награды</h3><span class="muted">${p.awards.length}</span></div>
           ${p.awards.length ? `<div class="award-list">${p.awards.slice().reverse().map(a=>`<div class="award-row"><span>🏅</span><b>${esc(a.name)}</b><span>${a.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Наград пока нет.</div>'}
@@ -1935,7 +2014,7 @@ function renderRetirement(){
     </div>
     <div class="two-col">
       <section class="panel"><div class="panel-head"><h3>Трофеи</h3><span class="muted">${p.trophies.length}</span></div>
-        ${p.trophies.length ? `<div class="trophy-grid">${p.trophies.map(t=>`<div class="trophy-card"><span class="trophy-icon">${t.type==='ucl'?'🏆':t.type==='world'?'🌍':t.type==='euro'?'🇪🇺':t.type==='league'?'🥇':'🏅'}</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Без трофеев, но с опытом.</div>'}
+        ${p.trophies.length ? `<div class="trophy-grid">${p.trophies.map(t=>`<div class="trophy-card"><span class="trophy-icon">${t.type==='ucl'?'🏆':t.type==='cwc'?'🌍':t.type==='intercontinental'?'🌐':t.type==='uefa'?'🏆':t.type==='world'?'🌍':t.type==='euro'?'🇪🇺':t.type==='league'?'🥇':'🏅'}</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Без трофеев, но с опытом.</div>'}
       </section>
       <section class="panel"><div class="panel-head"><h3>Награды</h3><span class="muted">${p.awards.length}</span></div>
         ${p.awards.length ? `<div class="award-list">${p.awards.map(a=>`<div class="award-row"><span>🏅</span><b>${esc(a.name)}</b><span>${a.season}</span></div>`).join('')}</div>` : '<div class="empty-small">Индивидуальных наград нет.</div>'}
@@ -2113,6 +2192,9 @@ function showSeasonSummary(sm){
       <div class="summary-row"><span>Чемпион лиги</span><b>${esc(sm.champion)}</b></div>
       <div class="summary-row"><span>Кубок</span><b>${esc(sm.cupWinner)}</b></div>
       <div class="summary-row"><span>Лига чемпионов</span><b>${esc(sm.uclWinner)}</b></div>
+      ${sm.cwcWinner && sm.cwcWinner !== '—' ? `<div class="summary-row"><span>Клубный ЧМ</span><b>${esc(sm.cwcWinner)}</b></div>` : ''}
+      ${sm.uefaWinner && sm.uefaWinner !== '—' ? `<div class="summary-row"><span>Кубок УЕФА</span><b>${esc(sm.uefaWinner)}</b></div>` : ''}
+      ${sm.intercontinental && !sm.intercontinental.skipped ? `<div class="summary-row"><span>Межконтинентальный кубок</span><b>${esc(sm.intercontinental.opponent)} · ${sm.intercontinental.gf}:${sm.intercontinental.ga}</b></div>` : ''}
       ${nt?`<div class="summary-row"><span>${esc(nt.title)}</span><b>${esc(nt.winner)}${nt.playerTrophy?' · твой титул':''}</b></div>`:''}
     </div>
     ${sm.trophies.length?`<div class="event-list">${sm.trophies.map(t=>`<div class="event-item good"><b>🏆 ${esc(t.name)}</b></div>`).join('')}</div>`:''}
@@ -2136,6 +2218,8 @@ function currentWeekHasClubMatch(){
   if (cal.type === 'league') return true;
   if (cal.type === 'preseason') return !!(S.season.tour && S.season.tour.matches.some(m => m.week === S.season.weekIndex && !m.result));
   if (cal.type === 'uclFinal') return !!(S.season.ucl && S.season.ucl.stage === 'final' && S.season.ucl.playerClubId);
+  if (cal.type === 'cwc') return !!(S.season.cwc && !S.season.cwc.winner && tournamentPairForPlayer(S.season.cwc));
+  if (cal.type === 'intercontinental') return !!(S.season.ucl && S.season.ucl.winner === S.player.clubId);
   return false;
 }
 function handlePlayMatch(){
@@ -2607,8 +2691,6 @@ function openSettings(){
         </div>
       </div>`).join('')}
     </div>
-    <div class="panel-head" style="margin-top:18px"><h3>Музыка</h3><span class="muted">фоновая</span></div>
-    <button class="btn ${musicPref ? '' : 'ghost'} wide" onclick="toggleMusic(); openSettings()">${musicPref ? '🎵 Музыка включена' : '🔇 Музыка выключена'}</button>
     <div class="cost-card" style="margin-top:12px">Основная валюта — гривна (₴). Автосохранение пишется в активный слот, вручную можно сохранить в любой из трёх.</div>`);
 }
 function saveToSlotUI(slot){
@@ -2631,93 +2713,11 @@ function deleteSlotUI(slot){
   openSettings();
 }
 
-let musicPref = (() => { try { return localStorage.getItem('pro_career_music') === '1'; } catch(e){ return false; } })();
-let musicCtx = null, musicMaster = null, musicFilter = null, musicTimer = null, musicOscs = [], musicStarted = false;
-function updateMusicFab(){
-  const b = document.getElementById('music-fab');
-  if (!b) return;
-  b.classList.toggle('on', musicStarted);
-  b.textContent = musicStarted ? '🎵' : '🔇';
-}
-function startMusic(){
-  if (musicStarted) return;
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    musicCtx = musicCtx || new Ctx();
-    if (musicCtx.state === 'suspended') musicCtx.resume();
-    musicMaster = musicCtx.createGain();
-    musicMaster.gain.value = 0;
-    musicMaster.connect(musicCtx.destination);
-    musicMaster.gain.linearRampToValueAtTime(.055, musicCtx.currentTime + 2);
-    musicFilter = musicCtx.createBiquadFilter();
-    musicFilter.type = 'lowpass';
-    musicFilter.frequency.value = 900;
-    musicFilter.connect(musicMaster);
-    [110, 164.81, 220, 329.63].forEach((f, i) => {
-      const o = musicCtx.createOscillator();
-      o.type = i % 2 ? 'sine' : 'triangle';
-      o.frequency.value = f;
-      o.detune.value = (i - 1.5) * 4;
-      const g = musicCtx.createGain();
-      g.gain.value = .16 / (i + 1);
-      o.connect(g); g.connect(musicFilter); o.start();
-      musicOscs.push(o);
-    });
-    const lfo = musicCtx.createOscillator();
-    lfo.frequency.value = .06;
-    const lfoGain = musicCtx.createGain();
-    lfoGain.gain.value = 320;
-    lfo.connect(lfoGain); lfoGain.connect(musicFilter.frequency); lfo.start();
-    musicOscs.push(lfo);
-    const notes = [220, 261.63, 329.63, 392, 440, 392, 329.63, 261.63];
-    let step = 0;
-    musicTimer = setInterval(() => {
-      if (!musicCtx) return;
-      const t = musicCtx.currentTime;
-      const o = musicCtx.createOscillator();
-      o.type = 'triangle';
-      o.frequency.value = notes[step++ % notes.length];
-      const g = musicCtx.createGain();
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(.03, t + .08);
-      g.gain.exponentialRampToValueAtTime(.0001, t + 2.2);
-      o.connect(g); g.connect(musicFilter); o.start(t); o.stop(t + 2.3);
-    }, 2400);
-    musicStarted = true;
-    updateMusicFab();
-  } catch(e){ musicStarted = false; }
-}
-function stopMusic(){
-  musicStarted = false;
-  if (musicTimer){ clearInterval(musicTimer); musicTimer = null; }
-  try {
-    if (musicMaster) musicMaster.gain.linearRampToValueAtTime(0, musicCtx.currentTime + .5);
-    musicOscs.forEach(o => { try { o.stop(musicCtx.currentTime + .6); } catch(e){} });
-    musicOscs = [];
-    setTimeout(() => {
-      if (!musicStarted && musicCtx){ try { musicCtx.close(); } catch(e){} musicCtx = null; musicMaster = null; musicFilter = null; }
-    }, 800);
-  } catch(e){}
-  updateMusicFab();
-}
-function toggleMusic(){
-  musicPref = !musicPref;
-  try { localStorage.setItem('pro_career_music', musicPref ? '1' : '0'); } catch(e){}
-  if (musicPref) startMusic(); else stopMusic();
-  updateMusicFab();
-}
-
 /* ============================================================
    INIT
    ============================================================ */
 function init(){
   buildSetup();
-  updateMusicFab();
-  if (musicPref){
-    const once = () => { if (musicPref) startMusic(); document.removeEventListener('click', once); };
-    document.addEventListener('click', once);
-  }
   if (loadGame()){
     enterGame();
     if (S.player.retired) renderRetirement();

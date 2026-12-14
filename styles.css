@@ -1102,3 +1102,7 @@ body::after{
   .save-slot{grid-template-columns:38px minmax(0,1fr);}
   .save-slot-actions{grid-column:1 / -1;justify-content:flex-start}
 }
+
+.side-bottom{display:flex;flex-direction:column;gap:12px;padding-top:14px;margin-top:2px;border-top:1px solid rgba(148,163,184,.12)}
+.side-bottom .nav-item{padding:11px 13px}
+.side-bottom .nav-item.danger{margin-top:0;background:rgba(248,113,113,.05);border:1px solid rgba(248,113,113,.14);border-radius:14px}
