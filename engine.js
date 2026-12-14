@@ -60,6 +60,14 @@ function addFollowers(n, split){
   f.telegram = (f.telegram || 0) + Math.round(n * .13);
 }
 
+/* ---------------- agents ---------------- */
+const AGENTS = [
+  {id:'family', name:'Семейный агент', fee:.03, wageBonus:0, interest:0, icon:'👨‍👩‍👦', desc:'Надёжно и по-семейному. Комиссия 3%, без бонусов к зарплате.'},
+  {id:'pro', name:'Профессиональное агентство', fee:.06, wageBonus:.08, interest:8, icon:'💼', desc:'Хорошие связи и переговоры. Комиссия 6%, +8% к зарплате.'},
+  {id:'super', name:'Супер-агент', fee:.1, wageBonus:.18, interest:16, icon:'🕶️', desc:'Топ-клубы на связи. Комиссия 10%, +18% к зарплате и больше интереса.'}
+];
+function agentById(id){ return AGENTS.find(a => a.id === id) || AGENTS[0]; }
+
 /* ---------------- player creation ---------------- */
 function generateAttributes(position){
   const w = POSITION_WEIGHTS[position] || POSITION_WEIGHTS.CM;
@@ -126,6 +134,11 @@ function createPlayer(input){
     weeklyPosts: {week: -1, instagram: 0, tiktok: 0, youtube: 0, telegram: 0},
     records: {seasonGoals:0, seasonAssists:0, seasonRating:0, careerGoals:0, careerAssists:0},
     mediaLog: [],
+    agent: 'family',
+    captain: false,
+    positionTraining: null,
+    coachTask: null,
+    postCareer: null,
     lastVacationWeek: -1,
     lifestyleScore: 0,
     transferRequested: false,
@@ -187,7 +200,7 @@ function generateOffers(player){
   return offers.slice(0,6);
 }
 function preparePlayer(input){
-  pendingStartYear = clamp(+input.startYear || 2023, 2023, 2035);
+  pendingStartYear = clamp(+input.startYear || 2023, 2020, 2035);
   pendingPlayer = createPlayer(input);
   pendingOffers = generateOffers(pendingPlayer);
   return {player: pendingPlayer, offers: pendingOffers};
@@ -220,7 +233,7 @@ function startCareer(player, offer, startYear){
     createdAt: Date.now()
   };
   S.player.value = calcValue(player.overall, player.potential, player.age, player.reputation, CLUB_BY_ID[player.clubId].prestige, LEAGUE_BY_ID[CLUB_BY_ID[player.clubId].leagueId].wage);
-  const seasonYear = clamp(+startYear || 2023, 2023, 2035);
+  const seasonYear = clamp(+startYear || 2023, 2020, 2035);
   initSeason(seasonYear);
   addNews(`Подписан контракт: ${CLUB_BY_ID[player.clubId].name} (${offer.kind === 'academy' ? 'академия' : offer.role}).`, 'good');
   addNews(`Сезон ${seasonLabel(seasonYear)} стартует. Впереди предсезонная подготовка.`, 'info');
@@ -259,6 +272,11 @@ function initSeason(year){
   S.sponsorOffers = [];
   // Трансферное окно перед сезоном: составы лиги меняются, лучшие переходы попадают в новости.
   logSeasonTransfers(year);
+  const clubNow = currentClub();
+  const wasCaptain = !!p.captain;
+  p.captain = !!(clubNow && p.age >= 23 && p.trust >= 75 && p.reputation >= 50 && p.overall >= clubNow.prestige - 2);
+  if (p.captain && !wasCaptain) addNews('Ты назначен капитаном команды!', 'good');
+  generateCoachTask();
 }
 function buildCalendar(){
   const weeks = [];
@@ -538,7 +556,7 @@ function weeklyFinances(){
   const net = gross * 0.55;
   const sponsors = (p.sponsors || []).reduce((a,s) => a + (s.weekly || 0), 0);
   const upkeep = (p.assets || []).reduce((a,x) => a + (x.upkeep || 0), 0);
-  const agent = gross * 0.05;
+  const agent = gross * agentById(p.agent).fee;
   const living = 350 + (p.lifestyleScore || 0) * 12;
   const change = Math.round(net + sponsors - upkeep - agent - living);
   p.money += change;
@@ -702,6 +720,11 @@ function normalizeState(){
   ['instagram','tiktok','youtube','telegram'].forEach(k => { if (typeof p.weeklyPosts[k] !== 'number') p.weeklyPosts[k] = 0; });
   p.records = p.records || {seasonGoals:0, seasonAssists:0, seasonRating:0, careerGoals:0, careerAssists:0};
   p.mediaLog = p.mediaLog || [];
+  p.agent = p.agent || 'family';
+  p.captain = !!p.captain;
+  p.positionTraining = p.positionTraining || null;
+  p.coachTask = p.coachTask || null;
+  p.postCareer = p.postCareer || null;
   S.rumors = S.rumors || [];
   p.stats = p.stats || {season:newStats(), career:newStats(), history:[]};
   p.stats.season = p.stats.season || newStats();
@@ -797,7 +820,7 @@ function requestClubOffer(clubId){
   if (!club) return {ok:false, msg:'Клуб не найден'};
   if (club.id === p.clubId) return {ok:false, msg:'Ты уже в этом клубе'};
   if ((S.season.offers || []).some(o => o.clubId === club.id)) return {ok:false, msg:'Предложение от этого клуба уже есть'};
-  const interest = clubInterest(club);
+  const interest = clamp(clubInterest(club) + agentById(p.agent).interest, 0, 100);
   if (interest < 16) return {ok:false, msg:`${club.name} пока не заинтересован`, interest};
   const offer = makeTransferOffer(club, 'permanent');
   offer.interest = interest;
@@ -873,6 +896,8 @@ function acceptOffer(index){
     type: offer.type
   });
   addNews(`${offer.type === 'loan' ? 'Аренда' : 'Трансфер'}: ${newClub.name}. ${offer.fee ? 'Сумма: ' + fmtMoney(offer.fee) + '.' : 'Без трансферной суммы.'}`, 'good');
+  addNews(`Презентация новичка: ${newClub.name} представил игрока болельщикам.`, 'good');
+  addNews(`Первая тренировка с ${newClub.name}: знакомство с одноклубниками.`, 'info');
   S.season.offers = [];
   // league switch
   if (newClub.leagueId !== oldLeagueId){
@@ -908,9 +933,9 @@ function negotiateOffer(index){
   const offer = S.season.offers[index];
   if (!offer) return {ok:false, msg:'Предложение недоступно'};
   const p = S.player;
-  const chance = clamp(.32 + (p.overall - offer.club.prestige + 8)/100 + p.reputation/300, .12, .82);
+  const chance = clamp(.32 + (p.overall - offer.club.prestige + 8)/100 + p.reputation/300 + agentById(p.agent).wageBonus/2, .12, .9);
   if (Math.random() < chance){
-    offer.wage = Math.round(offer.wage * 1.2);
+    offer.wage = Math.round(offer.wage * (1.2 + agentById(p.agent).wageBonus));
     offer.bonus = Math.round(offer.bonus * 1.15);
     saveGame();
     return {ok:true, msg:`Клуб повысил зарплату до ${fmtMoney(offer.wage)}/нед`};
@@ -918,6 +943,18 @@ function negotiateOffer(index){
   S.season.offers.splice(index,1);
   saveGame();
   return {ok:false, msg:'Переговоры сорвались — предложение снято'};
+}
+function requestContractTermination(){
+  const p = S.player;
+  if (!currentClub()) return {ok:false, msg:'Нет клуба'};
+  if (p.transferRequested) return {ok:false, msg:'Ты уже попросил об уходе'};
+  p.transferRequested = true;
+  p.trust = clamp(p.trust - 12, 0, 100);
+  p.morale = clamp(p.morale - 6, 0, 100);
+  addNews('Игрок попросил руководство расторгнуть контракт. Клуб недоволен.', 'bad');
+  generateTransferOffers(2);
+  saveGame();
+  return {ok:true, msg:'Запрос на расторжение отправлен'};
 }
 function requestTransfer(){
   const p = S.player;
@@ -930,6 +967,128 @@ function requestTransfer(){
   generateTransferOffers(2);
   saveGame();
   return {ok:true, msg:'Трансфер запрошен'};
+}
+
+/* ---------------- contract / agent / squad ---------------- */
+function fairWage(){
+  const club = currentClub();
+  return club ? calcWage(club, S.player.overall, S.player.reputation) : 0;
+}
+function renewContract(years, requestedWage){
+  const p = S.player, club = currentClub();
+  if (!club) return {ok:false, msg:'Нет клуба'};
+  years = clamp(+years || 2, 1, 5);
+  const fair = fairWage();
+  const ask = clamp(+requestedWage || fair, Math.round(fair*.7), Math.round(fair*1.8));
+  const chance = clamp(.42 + (p.trust-50)/140 + (p.reputation-40)/180 + (p.overall-club.prestige)/90 + agentById(p.agent).wageBonus/2, .15, .92);
+  if (Math.random() < chance){
+    p.wage = Math.round(ask);
+    p.contractYears += years;
+    p.trust = clamp(p.trust + 4, 0, 100);
+    p.morale = clamp(p.morale + 3, 0, 100);
+    addNews(`Контракт продлён с ${club.name} на ${years} г. Зарплата: ${fmtMoney(p.wage)}/нед.`, 'good');
+    saveGame();
+    return {ok:true, msg:`Контракт продлён на ${years} г.`};
+  }
+  p.trust = clamp(p.trust - 3, 0, 100);
+  addNews('Клуб отклонил новые условия контракта.', 'bad');
+  saveGame();
+  return {ok:false, msg:'Клуб отказал в новых условиях'};
+}
+function negotiateWage(requestedWage){
+  const p = S.player, club = currentClub();
+  if (!club) return {ok:false, msg:'Нет клуба'};
+  const fair = fairWage();
+  const ask = clamp(+requestedWage || fair, p.wage, Math.round(fair*1.6));
+  const chance = clamp(.4 + (p.trust-50)/150 + (p.reputation-40)/200 + agentById(p.agent).wageBonus/2, .12, .9);
+  if (Math.random() < chance){
+    p.wage = Math.round(ask);
+    p.trust = clamp(p.trust - 1, 0, 100);
+    addNews(`Зарплата пересмотрена: ${fmtMoney(p.wage)}/нед.`, 'good');
+    saveGame();
+    return {ok:true, msg:`Новая зарплата: ${fmtMoney(p.wage)}/нед`};
+  }
+  p.trust = clamp(p.trust - 4, 0, 100);
+  addNews('Клуб отказал в повышении зарплаты.', 'bad');
+  saveGame();
+  return {ok:false, msg:'Клуб отказал в повышении'};
+}
+function changeSquadNumber(num){
+  const p = S.player;
+  if (!currentClub()) return {ok:false, msg:'Нет клуба'};
+  const n = clamp(+num || p.number, 1, 99);
+  if (n === p.number) return {ok:false, msg:'Это твой текущий номер'};
+  p.number = n;
+  addNews(`Игрок сменил игровой номер на #${n}.`, 'info');
+  saveGame();
+  return {ok:true, msg:`Номер изменён на #${n}`};
+}
+function chooseAgent(id){
+  const a = agentById(id);
+  S.player.agent = a.id;
+  addNews(`Новый агент: ${a.name}.`, 'info');
+  saveGame();
+  return {ok:true, msg:`Агент: ${a.name}`, agent:a};
+}
+function startPositionChange(target){
+  const p = S.player;
+  if (!POSITION_MAP[target]) return {ok:false, msg:'Неизвестная позиция'};
+  if (target === p.position) return {ok:false, msg:'Ты уже играешь на этой позиции'};
+  if (p.positionTraining) return {ok:false, msg:'Переобучение уже идёт'};
+  if ((p.trainingPoints || 0) < 20) return {ok:false, msg:'Нужно 20 TP'};
+  p.trainingPoints -= 20;
+  p.positionTraining = {target, weeks:4};
+  addNews(`Начато переобучение на позицию ${positionName(target)}. Осталось 4 недели.`, 'info');
+  saveGame();
+  return {ok:true, msg:`Переобучение на ${positionName(target)} начато`};
+}
+function generateCoachTask(){
+  const p = S.player;
+  const pool = [
+    {type:'goals', target:ri(1,3), text:'Забей голов', rewardTP:8, rewardTrust:4},
+    {type:'assists', target:ri(1,2), text:'Отдай голевых передач', rewardTP:7, rewardTrust:4},
+    {type:'rating', target:7.3, text:'Проведи матчи с оценкой 7.3+', rewardTP:9, rewardTrust:5},
+    {type:'motm', target:1, text:'Стань лучшим игроком матча', rewardTP:10, rewardTrust:6}
+  ];
+  const t = pick(pool);
+  p.coachTask = {...t, progress:0, weeks:4};
+}
+function updateCoachTask(matches){
+  const p = S.player;
+  const t = p.coachTask;
+  if (!t) return;
+  (matches || []).forEach(m => {
+    if (!m || !m.played) return;
+    if (t.type === 'goals') t.progress += m.goals || 0;
+    else if (t.type === 'assists') t.progress += m.assists || 0;
+    else if (t.type === 'rating' && (m.rating || 0) >= t.target) t.progress++;
+    else if (t.type === 'motm' && m.motm) t.progress++;
+  });
+  t.weeks--;
+  if (t.progress >= t.target){
+    p.trainingPoints = (p.trainingPoints || 0) + t.rewardTP;
+    p.trust = clamp(p.trust + t.rewardTrust, 0, 100);
+    addNews(`Задание тренера выполнено: ${t.text} (${Math.min(t.progress,t.target)}/${t.target}). +${t.rewardTP} TP, +${t.rewardTrust} доверия.`, 'good');
+    p.coachTask = null;
+  } else if (t.weeks <= 0){
+    p.trust = clamp(p.trust - 3, 0, 100);
+    addNews(`Задание тренера провалено: ${t.text}.`, 'bad');
+    p.coachTask = null;
+  }
+}
+const POST_CAREER = {
+  coach:{title:'Тренер', icon:'🎓', desc:'Начни тренерскую карьеру: молодёжная команда, затем ассистент, затем главный тренер.'},
+  academy:{title:'Футбольная академия', icon:'🏫', desc:'Открой собственную академию и воспитай новое поколение звёзд.'},
+  owner:{title:'Владелец клуба', icon:'🏟️', desc:'Купи небольшой клуб, развивай его и выведи в элиту.'},
+  expert:{title:'Футбольный эксперт', icon:'🎙️', desc:'Стань телевизионным экспертом и голосом футбола.'}
+};
+function choosePostCareer(role){
+  const opt = POST_CAREER[role];
+  if (!opt) return {ok:false, msg:'Неизвестный путь'};
+  S.player.postCareer = {role, title:opt.title, icon:opt.icon, desc:opt.desc, season:S.season ? S.season.year : null};
+  addNews(`После карьеры: ${opt.title}. ${opt.desc}`, 'good');
+  saveGame();
+  return {ok:true, msg:opt.title, postCareer:S.player.postCareer};
 }
 
 /* ---------------- misc ---------------- */
@@ -969,7 +1128,7 @@ function defaultTrainingSessions(position){
 }
 function normalizeTrainingFocus(focus, position){
   if (focus === 'recovery') focus = 'rest';
-  if (focus === 'rest' || focus === 'tactics') return focus;
+  if (focus === 'rest' || focus === 'tactics' || focus === 'agent' || focus === 'life') return focus;
   if (ATTR_MAP[focus] && !(focus === 'goalkeeping' && position !== 'GK')) return focus;
   return position === 'GK' ? 'goalkeeping' : 'physical';
 }
@@ -1067,6 +1226,23 @@ function applyTraining(){
       continue;
     }
 
+    if (focus === 'agent'){
+      p.morale = clamp(p.morale + 1.5, 0, 100);
+      p.reputation = clamp(p.reputation + .15, 0, 100);
+      p.fatigue = clamp(p.fatigue - 2, 0, 100);
+      if (Math.random() < .35) maybeTransferRumor();
+      sessions.push({focus:'agent', name:'Общение с агентом', icon:'🤝', gain:0, note:'слухи и переговоры'});
+      continue;
+    }
+
+    if (focus === 'life'){
+      p.morale = clamp(p.morale + 4, 0, 100);
+      p.fatigue = clamp(p.fatigue - 8, 0, 100);
+      addFollowers(ri(50, 300), .5);
+      sessions.push({focus:'life', name:'Личная жизнь', icon:'🌴', gain:0, note:'мораль и отдых'});
+      continue;
+    }
+
     const repeat = seen[focus] || 0;
     seen[focus] = repeat + 1;
     const repeatF = repeat === 0 ? 1 : repeat === 1 ? .72 : .5;
@@ -1089,6 +1265,16 @@ function applyTraining(){
     }
   }
 
+  if (p.positionTraining){
+    p.positionTraining.weeks--;
+    if (p.positionTraining.weeks <= 0){
+      const target = p.positionTraining.target;
+      p.position = target;
+      p.overall = calcOverall(p.attributes, p.position);
+      addNews(`Переобучение завершено: новая позиция — ${positionName(target)}.`, 'good');
+      p.positionTraining = null;
+    }
+  }
   p.form = clamp(p.form + rnd(-1,2), 0, 100);
   p.overall = calcOverall(p.attributes, p.position);
   recalcValue();
@@ -1174,7 +1360,7 @@ function playMatch(comp, opponent, home, dateStr){
       reserve = simulateReserveMatch();
     }
   }
-  const boost = played ? (p.overall - club.prestige) * .12 : 0;
+  const boost = played ? (p.overall - club.prestige) * .12 + (p.captain ? 1.2 : 0) : 0;
   // Дома играть заметно проще, на выезде — тяжелее. Но исход не гарантирован:
   // пуассоновские голы оставляют шанс и на домашнее поражение, и на выездную победу.
   const HOME_ADV = 6.5;
@@ -1725,6 +1911,7 @@ function playNationalMatch(opponentName, opponentStrength, comp, dateStr){
       else if (Math.random() < pAssist) assists++;
     }
     rating = clamp(6.1 + goals*1.05 + assists*.65 + (gf>ga ? .4 : gf===ga ? .05 : -.2) + rnd(-.5,.5), 4.5, 10);
+    if (p.national.caps === 0) addNews(`Дебют за сборную ${p.country}!`, 'good');
     p.national.caps++;
     p.national.goals += goals;
     p.national.assists += assists;
@@ -1806,6 +1993,15 @@ function conflictMediaEvent(){
       mediaOption('Попросить трансфер','«Если так — мне лучше уйти».',{trust:-12,morale:-5,transferRequested:true})
     ], 'Клуб');
 }
+function teammateConflictMediaEvent(){
+  return mediaEvent('teammate', 'Ссора с одноклубником',
+    'В прессе появилась информация о конфликте с партнёром по команде. Раздевалка напряжена.',
+    [
+      mediaOption('Поговорить лично','«Мы всё обсудили и идём дальше».',{trust:3,morale:2}),
+      mediaOption('Публично извиниться','«Я был неправ».',{reputation:1,morale:1,followers:800}),
+      mediaOption('Перевести всё в шутку','«Мы просто поспорили о футболе».',{followers:1500,trust:-1})
+    ], 'Раздевалка');
+}
 function fansMediaEvent(last){
   const win = last.gf > last.ga;
   return mediaEvent('fans', 'Реакция фанатов',
@@ -1851,6 +2047,7 @@ function maybeCreateMediaEvent(summary){
   let event = null;
   if (p.trust < 30 && r < .18) event = conflictMediaEvent();
   else if (p.trust < 45 && r < .08) event = conflictMediaEvent();
+  else if (r < .07) event = teammateConflictMediaEvent();
   else if (last && (last.rating >= 8 || last.rating <= 5.5) && r < .38) event = interviewMediaEvent(last);
   else if (last && r < .20) event = interviewMediaEvent(last);
   else if (big && r < .28) event = pressMediaEvent(big);
@@ -1968,7 +2165,19 @@ function advanceWeek(){
   S.player.overall = calcOverall(S.player.attributes, S.player.position);
   summary.finance = weeklyFinances();
   summary.followers = weeklySocialGrowth(summary.matches);
+  updateCoachTask(summary.matches);
+  if (!S.player.coachTask) generateCoachTask();
+  const capClub = currentClub();
+  if (S.player.captain && capClub && (S.player.trust < 55 || S.player.overall < capClub.prestige - 6)){
+    S.player.captain = false;
+    addNews('Ты лишён капитанской повязки.', 'bad');
+  } else if (!S.player.captain && capClub && S.player.age >= 24 && S.player.trust >= 82 && S.player.reputation >= 60 && S.player.overall >= capClub.prestige){
+    S.player.captain = true;
+    addNews('Ты назначен капитаном команды!', 'good');
+  }
   const playedNow = summary.matches.find(m => m && m.played);
+  const benched = summary.matches.find(m => m && !m.played && !m.suspended && !m.reserve && !S.player.injury);
+  if (benched && Math.random() < .3) addNews('Тренер оставил тебя на скамейке запасных.', 'info');
   if (playedNow && playedNow.rating){
     if (playedNow.rating >= 8) addNews(`СМИ: ${playerFullName(S.player)} — лучший игрок матча (${playedNow.rating.toFixed(1)}).`, 'good');
     else if (playedNow.rating <= 5.5) addNews(`СМИ: ${playerFullName(S.player)} раскритикован за игру (${playedNow.rating.toFixed(1)}).`, 'bad');
@@ -2023,8 +2232,8 @@ function endSeason(){
 
   let national = null;
   const year = S.season.year;
-  if (year >= 2028 && (year - 2028) % 4 === 0) national = runNationalTournament('euro', year);
-  else if (year >= 2030 && (year - 2030) % 4 === 0) national = runNationalTournament('wc', year);
+  if (year >= 2020 && year % 4 === 0) national = runNationalTournament('euro', year);
+  else if (year >= 2022 && year % 4 === 2) national = runNationalTournament('wc', year);
   S.season.tournament = national;
 
   const awards = computeAwards({pos, champion, cupWinnerId, uclWinnerId, national, clubId: seasonClubId});
