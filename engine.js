@@ -121,6 +121,7 @@ function createPlayer(input){
     assets: [],
     posts: {instagram: [], tiktok: []},
     lastPost: {instagram: -1, tiktok: -1},
+    weeklyPosts: {week: -1, instagram: 0, tiktok: 0},
     lastVacationWeek: -1,
     lifestyleScore: 0,
     transferRequested: false,
@@ -525,13 +526,26 @@ function acceptSponsor(index){
   saveGame();
   return {ok:true, msg:`Подписан контракт с ${offer.name}: +${fmtMoney(offer.bonus)}`};
 }
+const SOCIAL_POST_LIMITS = {instagram:2, tiktok:5};
+function socialPostLimit(platform){ return SOCIAL_POST_LIMITS[platform] || 1; }
+function socialPostsThisWeek(platform){
+  const p = S.player;
+  const week = S.season ? S.season.weekIndex : 0;
+  if (!p.weeklyPosts || p.weeklyPosts.week !== week) return 0;
+  return p.weeklyPosts[platform] || 0;
+}
 function createSocialPost(platform, type, caption){
   const p = S.player;
   const week = S.season.weekIndex;
-  if (p.lastPost[platform] === week) return {ok:false, msg:'На этой неделе уже был пост на этой платформе'};
+  if (!p.weeklyPosts || p.weeklyPosts.week !== week) p.weeklyPosts = {week, instagram:0, tiktok:0};
+  const limit = socialPostLimit(platform);
+  if ((p.weeklyPosts[platform] || 0) >= limit){
+    return {ok:false, msg:`Лимит на этой неделе: ${limit} ${platform === 'tiktok' ? 'видео' : 'поста'}. Новая неделя — новый контент.`};
+  }
+  p.weeklyPosts[platform] = (p.weeklyPosts[platform] || 0) + 1;
   p.lastPost[platform] = week;
   const total = totalFollowers(p);
-  const typeMult = {matchday:1.35, training:.9, lifestyle:1.1, promo:1.2, vacation:1.25}[type] || 1;
+  const typeMult = {video:1.45, matchday:1.35, training:.9, lifestyle:1.1, promo:1.2, vacation:1.25}[type] || 1;
   const gain = Math.round((total*0.006 + 80 + ri(0,180)) * typeMult);
   if (platform === 'instagram') p.followers.instagram += gain;
   else p.followers.tiktok += gain;
@@ -609,6 +623,7 @@ function normalizeState(){
   p.posts.instagram = p.posts.instagram || [];
   p.posts.tiktok = p.posts.tiktok || [];
   p.lastPost = p.lastPost || {instagram:-1, tiktok:-1};
+  p.weeklyPosts = p.weeklyPosts || {week:-1, instagram:0, tiktok:0};
   p.stats = p.stats || {season:newStats(), career:newStats(), history:[]};
   p.stats.season = p.stats.season || newStats();
   p.stats.career = p.stats.career || newStats();
@@ -1256,7 +1271,7 @@ function playMatch(comp, opponent, home, dateStr){
   }
 
   const detail = {
-    comp, date: dateStr, home, playerSide,
+    comp, date: dateStr, home, playerSide, viewed: false,
     homeName: home ? club.name : opponent.name,
     awayName: home ? opponent.name : club.name,
     homeGoals: home ? gf : ga,
@@ -1451,8 +1466,9 @@ function simulateUCLTwoLegStage(stage){
         // Первый матч — в гостях у команды A, дома играет B
         const pm = playMatch('ucl', playerIsA ? b : a, !playerIsA, dateStr);
         playerMatches.push(pm);
-        scoreA = playerIsA ? pm.ga : pm.gf;
-        scoreB = playerIsA ? pm.gf : pm.ga;
+        // Счёт всегда пишем в порядке команд A:B. pm.gf — голы команды игрока.
+        scoreA = playerIsA ? pm.gf : pm.ga;
+        scoreB = playerIsA ? pm.ga : pm.gf;
       } else {
         const res = simulateAbstract(b, a, true);
         scoreB = res.gf;

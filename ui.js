@@ -15,6 +15,8 @@ let draft = {
 };
 let pendingOfferData = null;
 let pendingSeasonSummary = null;
+let pendingWeeklySummary = null;
+let pendingWeekSeasonSummary = null;
 let viewerState = {detail:null, minute:0, playing:false, speed:1, timer:null};
 const STADIUMS = {
   'Реал Мадрид':'Сантьяго Бернабеу','Барселона':'Камп Ноу','Манчестер Сити':'Этихад',
@@ -590,7 +592,6 @@ function renderHub(host){
   const leagueRow = S.season.league && club ? S.season.league.table[club.id] : null;
   const gf = leagueRow ? leagueRow.gf : 0;
   const ga = leagueRow ? leagueRow.ga : 0;
-  const gd = gf - ga;
   host.innerHTML = `
     ${renderPlayerHero()}
     ${renderNextMatch()}
@@ -612,9 +613,8 @@ function renderHub(host){
         <section class="panel">
           <div class="panel-head"><h3>Клуб в лиге</h3><span class="muted">${leaguePosition()}-е место · ${leagueRow ? leagueRow.pts : 0} очков</span></div>
           <div class="summary-grid">
-            <div class="summary-row"><span>Забито</span><b>${gf}</b></div>
-            <div class="summary-row"><span>Пропущено</span><b>${ga}</b></div>
-            <div class="summary-row"><span>Разница мячей</span><b class="${gd>0?'pos':gd<0?'neg':''}">${gd>0?'+'+gd:gd}</b></div>
+            <div class="summary-row"><span>Забито</span><b class="pos">${gf}</b></div>
+            <div class="summary-row"><span>Пропущено</span><b class="${ga ? 'neg' : ''}">${ga}</b></div>
           </div>
         </section>
         <section class="panel">
@@ -933,17 +933,16 @@ function matchesTable(){
   if (!L) return '<div class="empty-state">Таблица недоступна.</div>';
   const table = sortedTable(L);
   const rows = table.map((r,i) => {
-    const gd = r.gf - r.ga;
     return `<tr class="${r.clubId===S.player.clubId?'me':''}">
       <td>${i+1}</td>
       <td><div class="lt-club">${clubBadge(r.club,20)}<span>${esc(r.club.name)}</span></div></td>
-      <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf}:${r.ga}</td>
-      <td class="${gd>0?'pos':gd<0?'neg':''}">${gd>0?'+'+gd:gd}</td>
+      <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td>
+      <td class="pos">${r.gf}</td><td>${r.ga}</td>
       <td class="pts">${r.pts}</td>
     </tr>`;
   }).join('');
   return `<section class="panel"><div class="panel-head"><h3>Турнирная таблица</h3><span class="muted">${esc(LEAGUE_BY_ID[L.id].name)}</span></div>
-    <table class="league-table"><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>М</th><th title="Разница забитых и пропущенных мячей">РМ</th><th>О</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+    <table class="league-table"><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th title="Забитые мячи">Заб.</th><th title="Пропущенные мячи">Проп.</th><th>О</th></tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 function cupRoundLabel(index, total){
   const remaining = total - index;
@@ -977,14 +976,13 @@ function matchesUCL(){
   const table = sortedTable({table:U.table});
   const rows = table.map((r, idx) => {
     const zone = idx < 8 ? 'zone-r16' : idx < 24 ? 'zone-playoff' : 'zone-out';
-    const gd = r.gf - r.ga;
     const cut = idx === 7 ? '<tr class="ucl-cut"><td colspan="9">8-е место — прямой выход в 1/8 финала</td></tr>'
       : idx === 23 ? '<tr class="ucl-cut"><td colspan="9">24-е место — последняя путёвка в плей-офф</td></tr>' : '';
     return `<tr class="${r.clubId===S.player.clubId?'me':''} ${zone}">
       <td>${idx+1}</td>
       <td><div class="lt-club">${clubBadge(r.club,16)}<span>${esc(r.club.name)}</span></div></td>
-      <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf}:${r.ga}</td>
-      <td class="${gd>0?'pos':gd<0?'neg':''}">${gd>0?'+'+gd:gd}</td>
+      <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td>
+      <td class="pos">${r.gf}</td><td>${r.ga}</td>
       <td class="pts">${r.pts}</td>
     </tr>${cut}`;
   }).join('');
@@ -1007,7 +1005,7 @@ function matchesUCL(){
       <span><i class="zone-dot out"></i>25–36: вылет</span>
     </div>
     <div class="table-wrap">
-      <table class="league-table ucl-table"><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>М</th><th title="Разница забитых и пропущенных мячей">РМ</th><th>О</th></tr></thead><tbody>${rows}</tbody></table>
+      <table class="league-table ucl-table"><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th title="Забитые мячи">Заб.</th><th title="Пропущенные мячи">Проп.</th><th>О</th></tr></thead><tbody>${rows}</tbody></table>
     </div>
   </section>
   ${ko ? `<section class="panel"><div class="panel-head"><h3>Плей-офф</h3><span class="muted">36 команд · новая схема</span></div><div class="bracket">${ko}</div></section>` : ''}`;
@@ -1051,11 +1049,12 @@ function matchesLog(){
   if (!matches.length) return '<div class="empty-state">Матчей пока нет. Заверши неделю — и здесь появится статистика.</div>';
   const rows = matches.slice(0,40).map((m, idx) => {
     const low = m.rating && m.rating < 6.5;
+    const hidden = m.detail && m.detail.viewed === false;
     const click = m.detail ? ` onclick="openLogMatch(${idx})" style="cursor:pointer"` : '';
     return `<div class="match-row"${click}>
       <div class="mr-date">${m.date ? shortDate(m.date) : ''}</div>
       <div class="mr-opp">${m.comp==='national'?'🌍 ':(m.home?'🏠 ':'✈️ ')}${esc(m.opponent)}<div class="muted small" style="font-size:9px">${compLabel(m.comp)}</div></div>
-      <div class="mr-score">${m.gf}:${m.ga}</div>
+      <div class="mr-score">${hidden ? '—:—' : `${m.gf}:${m.ga}`}</div>
       <div class="mr-stats">${m.goals} г · ${m.assists} а · ${m.minutes}'</div>
       <div class="mr-rating ${low?'low':''}">${m.rating ? m.rating.toFixed(1) : '—'}${m.detail ? ' ▶' : ''}</div>
     </div>`;
@@ -1312,7 +1311,11 @@ function renderSocial(host){
           <div class="summary-row"><span>Спонсорский доход</span><b>${fmtMoney(p.sponsors.reduce((a,s)=>a+s.weekly,0))}/нед</b></div>
           <div class="summary-row"><span>Репутация</span><b>${p.reputation.toFixed(1)}</b></div>
         </div>
-        <div class="cost-card" style="margin-top:12px">Пост можно опубликовать раз в неделю на каждой платформе. Матчи, голы и трофеи ускоряют рост подписчиков.</div>
+        <div class="cost-card" style="margin-top:12px">
+          Instagram — до ${socialPostLimit('instagram')} постов в неделю, TikTok — до ${socialPostLimit('tiktok')} видео в неделю.
+          Осталось в этом туре: Instagram ${Math.max(0, socialPostLimit('instagram') - socialPostsThisWeek('instagram'))}, TikTok ${Math.max(0, socialPostLimit('tiktok') - socialPostsThisWeek('tiktok'))}.
+          Матчи, голы и трофеи ускоряют рост подписчиков.
+        </div>
       </section>
     </div>`;
 }
@@ -1329,7 +1332,7 @@ function socialInstagram(p){
       </div>
     </div>
     <div class="ig-grid">
-      ${posts.length ? posts.map(post=>`<button class="ig-post" style="background:${postGradient(post.seed)}" onclick="openInstaPost('${post.id}')"><span class="ig-overlay"><span>❤️ ${fmtShort(post.likes)}</span><span>💬 ${post.comments}</span></span></button>`).join('') : `<div class="ig-empty">Пока ни одной публикации.<br><button class="link-btn" onclick="openPostModal('instagram')">Опубликовать первый пост →</button></div>`}
+      ${posts.length ? posts.map(post=>`<button class="ig-post" style="background:${postGradient(post.seed)}" onclick="openInstaPost('${post.id}')"><span class="ig-overlay">${post.type==='video'?'<span>▶</span>':''}<span>❤️ ${fmtShort(post.likes)}</span><span>💬 ${post.comments}</span></span></button>`).join('') : `<div class="ig-empty">Пока ни одной публикации.<br><button class="link-btn" onclick="openPostModal('instagram')">Опубликовать первый пост →</button></div>`}
     </div>
   </div>`;
 }
@@ -1346,14 +1349,14 @@ function socialTikTok(p){
     </div>
     <div class="tt-feed">
       <button class="tt-create-card" onclick="openPostModal('tiktok')"><span class="plus">＋</span>Новое видео</button>
-      ${posts.map(post=>`<div class="tt-card" style="background:${postGradient(post.seed)}"><div class="tt-card-shade"></div><div class="tt-card-top">${post.type==='matchday'?'⚽ Матчдей':'🎬 '+post.type}</div><div class="tt-card-bottom"><div class="tt-card-title">${esc(post.caption.slice(0,40))}</div><div class="tt-views"><span>▶ ${fmtShort(post.likes*5)}</span><span>❤️ ${fmtShort(post.likes)}</span></div></div></div>`).join('')}
+      ${posts.map(post=>`<div class="tt-card" style="background:${postGradient(post.seed)}"><div class="tt-card-shade"></div><div class="tt-card-top">${post.type==='matchday'?'⚽ Матчдей':post.type==='video'?'🎬 Видео':post.type==='training'?'🏃 Тренировка':post.type==='trend'?'🔥 Тренд':'📣 Промо'}</div><div class="tt-card-bottom"><div class="tt-card-title">${esc(post.caption.slice(0,40))}</div><div class="tt-views"><span>▶ ${fmtShort(post.likes*5)}</span><span>❤️ ${fmtShort(post.likes)}</span></div></div></div>`).join('')}
     </div>
   </div>`;
 }
 function openPostModal(platform){
   const types = platform==='tiktok'
-    ? [['matchday','Матчдей'],['training','Тренировка'],['trend','Тренд'],['promo','Промо']]
-    : [['matchday','Матчдей'],['training','Тренировка'],['lifestyle','Лайфстайл'],['promo','Промо']];
+    ? [['video','Видео'],['matchday','Матчдей'],['training','Тренировка'],['trend','Тренд'],['promo','Промо']]
+    : [['video','Reels'],['matchday','Матчдей'],['training','Тренировка'],['lifestyle','Лайфстайл'],['promo','Промо']];
   openModal(`
     <div class="modal-head"><div><div class="kicker">${platform==='tiktok'?'TikTok':'Instagram'}</div><h3>Новый пост</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
     <form class="modal-form" onsubmit="return submitPost(event,'${platform}')">
@@ -1361,7 +1364,11 @@ function openPostModal(platform){
         <div class="chips" id="post-types">${types.map(([id,label],i)=>`<button type="button" class="chip ${i===0?'active':''}" data-val="${id}" onclick="pickChip(this)">${label}</button>`).join('')}</div>
       </div>
       <label class="field">Подпись<textarea id="post-caption" maxlength="200" placeholder="Что рассказать фанатам?"></textarea></label>
-      <div class="cost-card">Публикация раз в неделю на платформе. Контент повышает охват и мораль.</div>
+      <div class="cost-card">
+        Лимит на этой неделе: ${socialPostLimit(platform)} ${platform==='tiktok'?'видео':'поста'}.
+        Осталось: ${Math.max(0, socialPostLimit(platform) - socialPostsThisWeek(platform))}.
+        Видео и Reels дают больше охвата.
+      </div>
       <button class="btn wide" type="submit">Опубликовать</button>
     </form>`);
 }
@@ -1641,8 +1648,14 @@ function trainingSummary(tr){
 function showWeeklySummary(summary, seasonSummary){
   pendingSeasonSummary = seasonSummary || null;
   window._weeklyDetails = (summary.matches || []).filter(m => m && m.detail).map(m => m.detail);
+  window._weeklySummaryData = summary;
+  window._weeklySummaryOpen = true;
   const matches = (summary.matches||[]).filter(Boolean).map(m => {
     if (m.played){
+      if (m.detail && m.detail.viewed === false){
+        return `<div class="summary-row"><span>${compLabel(m.comp)} · ${esc(m.opponent)} ${m.comp==='national'?'':(m.home?'(д)':'(г)')}</span><b class="muted">результат скрыт</b></div>
+          <div class="muted small" style="padding:0 2px 8px">Нажми «Смотреть матч» ниже, чтобы увидеть счёт и события.</div>`;
+      }
       return `<div class="summary-row"><span>${compLabel(m.comp)} · ${esc(m.opponent)} ${m.comp==='national'?'':(m.home?'(д)':'(г)')}</span><b>${m.gf}:${m.ga} · ${m.rating?m.rating.toFixed(1):'—'}</b></div>
         <div class="muted small" style="padding:0 2px 8px">${m.goals?('Голы: '+m.goals+' · '):''}${m.assists?('Ассисты: '+m.assists+' · '):''}${m.minutes} минут${m.motm?' · лучший игрок':''}</div>`;
     }
@@ -1728,11 +1741,14 @@ function handlePlayMatch(){
   if (res.retired){ renderRetirement(); return; }
   render();
   if (!res.summary) return;
-  showWeeklySummary(res.summary, res.seasonSummary);
   const details = (res.summary.matches || []).filter(m => m && m.detail);
   if (details.length){
-    setTimeout(() => openMatchViewer(details[0].detail), 300);
+    // Сначала показываем матч, а итоги недели (со счётом) — только после просмотра.
+    pendingWeeklySummary = res.summary;
+    pendingWeekSeasonSummary = res.seasonSummary || null;
+    openMatchViewer(details[0].detail);
   } else {
+    showWeeklySummary(res.summary, res.seasonSummary);
     toast('Матч завершён — подробности в итогах недели','info');
   }
 }
@@ -1751,6 +1767,8 @@ function matchEventIcon(type){
 }
 function openMatchViewer(detail){
   if (!detail) return;
+  detail.viewed = true;
+  saveGame();
   let el = document.getElementById('matchview');
   if (!el){
     el = document.createElement('div');
@@ -1871,7 +1889,22 @@ function closeMatchViewer(){
   viewerState.playing = false;
   const el = document.getElementById('matchview');
   if (el) el.classList.add('hidden');
-  document.body.style.overflow = ($('#modal') && !$('#modal').classList.contains('hidden')) ? 'hidden' : '';
+  const modalOpen = $('#modal') && !$('#modal').classList.contains('hidden');
+  document.body.style.overflow = modalOpen ? 'hidden' : '';
+  // Если матч запускали кнопкой «Играть матч», итоги недели показываем после просмотра.
+  if (pendingWeeklySummary){
+    const summary = pendingWeeklySummary;
+    const seasonSm = pendingWeekSeasonSummary;
+    pendingWeeklySummary = null;
+    pendingWeekSeasonSummary = null;
+    showWeeklySummary(summary, seasonSm);
+    return;
+  }
+  if (modalOpen && window._weeklySummaryOpen){
+    showWeeklySummary(window._weeklySummaryData, pendingSeasonSummary);
+    return;
+  }
+  render();
 }
 function stopBallAnimation(){
   if (viewerState.anim){
@@ -2136,6 +2169,8 @@ function closeModal(){
   $('#modal').classList.add('hidden');
   $('#modal-content').innerHTML = '';
   document.body.style.overflow = '';
+  window._weeklySummaryOpen = false;
+  window._weeklySummaryData = null;
 }
 
 /* ============================================================
