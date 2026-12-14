@@ -237,6 +237,10 @@ function startCareer(player, offer, startYear){
   initSeason(seasonYear);
   addNews(`Подписан контракт: ${CLUB_BY_ID[player.clubId].name} (${offer.kind === 'academy' ? 'академия' : offer.role}).`, 'good');
   addNews(`Сезон ${seasonLabel(seasonYear)} стартует. Впереди предсезонная подготовка.`, 'info');
+  try {
+    const free = [0,1,2].find(i => !localStorage.getItem(slotKey(i)));
+    CURRENT_SLOT = free === undefined ? 0 : free;
+  } catch(e){ CURRENT_SLOT = 0; }
   saveGame();
 }
 
@@ -699,9 +703,55 @@ function takeVacation(id){
 }
 
 /* ---------------- save / load ---------------- */
-function saveGame(){
+const SAVE_PREFIX = 'pro_career_v1_slot_';
+const ACTIVE_SLOT_KEY = 'pro_career_v1_active_slot';
+let CURRENT_SLOT = 0;
+function slotKey(slot){ return SAVE_PREFIX + slot; }
+function getActiveSlot(){
+  try { const n = +localStorage.getItem(ACTIVE_SLOT_KEY); return n >= 0 && n < 3 ? n : 0; } catch(e){ return 0; }
+}
+function setActiveSlot(slot){
+  CURRENT_SLOT = slot;
+  try { localStorage.setItem(ACTIVE_SLOT_KEY, String(slot)); } catch(e){}
+}
+function saveGame(slot){
   if (!S) return;
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch(e){}
+  const s = slot === undefined ? CURRENT_SLOT : slot;
+  S.saveSlot = s;
+  S.savedAt = Date.now();
+  try {
+    localStorage.setItem(slotKey(s), JSON.stringify(S));
+    localStorage.setItem(ACTIVE_SLOT_KEY, String(s));
+    CURRENT_SLOT = s;
+  } catch(e){}
+}
+function saveSlotMeta(slot){
+  let raw = null;
+  try { raw = localStorage.getItem(slotKey(slot)); } catch(e){}
+  if (!raw) return {slot, empty:true};
+  try {
+    const d = JSON.parse(raw);
+    const p = d.player || {};
+    const c = p.clubId ? CLUB_BY_ID[p.clubId] : null;
+    return {
+      slot, empty:false,
+      name: `${p.firstName || ''} ${p.lastName || ''}`.trim() || 'Без имени',
+      club: c ? c.name : 'Свободный агент',
+      season: d.season ? d.season.year : null,
+      age: p.age, overall: p.overall,
+      savedAt: d.savedAt || null,
+      retired: !!p.retired
+    };
+  } catch(e){ return {slot, empty:true, corrupt:true}; }
+}
+function deleteSaveSlot(slot){
+  try { localStorage.removeItem(slotKey(slot)); } catch(e){}
+}
+function hasAnySave(){
+  try {
+    if (localStorage.getItem(SAVE_KEY)) return true;
+    return [0,1,2].some(i => !!localStorage.getItem(slotKey(i)));
+  } catch(e){ return false; }
 }
 function normalizeState(){
   if (!S.player) return;
@@ -767,20 +817,40 @@ function normalizeState(){
     S.version = 2;
   }
 }
-function loadGame(){
+function loadGame(slot){
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    let s = slot === undefined ? getActiveSlot() : slot;
+    let raw = localStorage.getItem(slotKey(s));
+    if (!raw){
+      const legacy = localStorage.getItem(SAVE_KEY);
+      if (legacy){
+        raw = legacy;
+        try { localStorage.setItem(slotKey(s), legacy); localStorage.removeItem(SAVE_KEY); } catch(e){}
+      }
+    }
+    if (!raw){
+      for (let i=0;i<3;i++){
+        const r = localStorage.getItem(slotKey(i));
+        if (r){ raw = r; s = i; break; }
+      }
+    }
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.player) return false;
     S = parsed;
+    setActiveSlot(s);
     normalizeState();
     return true;
   } catch(e){ return false; }
 }
 function hardReset(){
-  try { localStorage.removeItem(SAVE_KEY); } catch(e){}
+  try {
+    [0,1,2].forEach(i => localStorage.removeItem(slotKey(i)));
+    localStorage.removeItem(ACTIVE_SLOT_KEY);
+    localStorage.removeItem(SAVE_KEY);
+  } catch(e){}
   S = null;
+  CURRENT_SLOT = 0;
   pendingPlayer = null;
   pendingOffers = [];
 }
@@ -1897,6 +1967,7 @@ function playNationalMatch(opponentName, opponentStrength, comp, dateStr){
   const gf = poisson(clamp(1.2 + diff/20, .1, 4));
   const ga = poisson(clamp(1.2 - diff/20, .1, 4));
   let played = false, started = false, minutes = 0, goals = 0, assists = 0, rating = null;
+  const goalMinutes = [], assistMinutes = [];
   if (called && Math.random() < nationalSelectionChance()){
     played = true;
     started = Math.random() < .6;
@@ -1907,8 +1978,8 @@ function playNationalMatch(opponentName, opponentStrength, comp, dateStr){
     const pGoal = clamp(gShare * (.7 + p.attributes.shooting*.006 + p.form*.002) * minuteFactor, 0, .75);
     const pAssist = clamp(aShare * (.7 + p.attributes.passing*.006 + p.form*.002) * minuteFactor, 0, .7);
     for (let i=0;i<gf;i++){
-      if (Math.random() < pGoal) goals++;
-      else if (Math.random() < pAssist) assists++;
+      if (Math.random() < pGoal){ goals++; goalMinutes.push(ri(1,90)); }
+      else if (Math.random() < pAssist){ assists++; assistMinutes.push(ri(1,90)); }
     }
     rating = clamp(6.1 + goals*1.05 + assists*.65 + (gf>ga ? .4 : gf===ga ? .05 : -.2) + rnd(-.5,.5), 4.5, 10);
     if (p.national.caps === 0) addNews(`Дебют за сборную ${p.country}!`, 'good');
@@ -1930,13 +2001,58 @@ function playNationalMatch(opponentName, opponentStrength, comp, dateStr){
       gf, ga, goals, assists, rating, minutes, motm:rating>=8.4 && gf>=ga
     });
   }
+  const playerName = `${p.firstName} ${p.lastName}`;
+  const events = [];
+  const usedNames = new Set();
+  const teamName = () => { let n = pick(TEAMMATE_NAMES), g = 0; while (usedNames.has(n) && g++ < 6) n = pick(TEAMMATE_NAMES); usedNames.add(n); return n; };
+  const oppName = () => { let n = pick(OPPONENT_NAMES), g = 0; while (usedNames.has(n) && g++ < 6) n = pick(OPPONENT_NAMES); usedNames.add(n); return n; };
+  let pg = goals, pa = assists;
+  const gm = goalMinutes.slice(), am = assistMinutes.slice();
+  for (let i=0;i<gf;i++){
+    const minute = gm.length ? gm.shift() : ri(1,90);
+    if (pg > 0){ pg--; events.push({minute, type:'goal', team:'home', title:'Гол!', text:`${playerName} забивает!`, scorer:playerName, assist:null, playerGoal:true}); }
+    else if (pa > 0){ pa--; const scorer = teamName(); events.push({minute, type:'goal', team:'home', title:'Гол!', text:`${scorer} забивает после паса ${playerName}.`, scorer, assist:playerName, playerAssist:true}); }
+    else { const scorer = teamName(); const assist = Math.random() < .5 ? teamName() : null; events.push({minute, type:'goal', team:'home', title:'Гол!', text:`Забивает ${scorer}${assist ? ' (ассист: ' + assist + ')' : ''}.`, scorer, assist}); }
+  }
+  for (let i=0;i<ga;i++){
+    const minute = ri(1,90), scorer = oppName(), assist = Math.random() < .5 ? oppName() : null;
+    events.push({minute, type:'goal', team:'away', title:'Гол соперника', text:`${scorer} забивает${assist ? ' (ассист: ' + assist + ')' : ''}.`, scorer, assist});
+  }
+  events.sort((a,b) => a.minute - b.minute);
+  const teamPoss = clamp(Math.round(50 + diff*1.1 + rnd(-4,4)), 28, 72);
+  const teamShots = gf*2 + ri(4,11), oppShots = ga*2 + ri(3,10);
+  const teamStats = {possession:teamPoss, shots:teamShots, onTarget:Math.min(teamShots, gf + ri(1,5)), corners:ri(2,9), fouls:ri(6,16), xg:Math.round((gf*.85 + teamShots*.07 + rnd(-.2,.3))*10)/10};
+  const oppStats = {possession:100 - teamPoss, shots:oppShots, onTarget:Math.min(oppShots, ga + ri(1,5)), corners:ri(2,9), fouls:ri(6,16), xg:Math.round((ga*.85 + oppShots*.07 + rnd(-.2,.3))*10)/10};
+  const playerStats = {
+    played, name:playerName, position:p.position, started, minutes, goals, assists, rating,
+    onMinute: played ? (started ? 0 : Math.max(1,90-minutes)) : 0,
+    offMinute: played ? (started ? Math.min(90,minutes) : 90) : 0,
+    goalMinutes, assistMinutes,
+    shots: Math.max(goals,0) + ri(0,2),
+    passes: Math.round(minutes * .65 * (.8 + p.attributes.passing/100) * rnd(.8,1.2)),
+    keyPasses: Math.max(assists,0) + ri(0,2),
+    dribbles: Math.round((p.attributes.dribbling/100) * rnd(1,4) * (minutes/90)),
+    tackles: Math.round((p.attributes.defending/100) * rnd(1,3) * (minutes/90)),
+    duels: 0,
+    distance: Math.round((minutes/90) * (8.5 + p.attributes.stamina/22) * 10)/10,
+    saves: 0, suspended:false, injured:false, yellow:false, red:false
+  };
+  playerStats.duels = playerStats.tackles + ri(0,3);
+  const detail = {
+    comp: comp || 'national', date: dateStr, home:true, playerSide:'home',
+    homeName:p.country, awayName:opponentName, homeGoals:gf, awayGoals:ga,
+    events, stats:{home:teamStats, away:oppStats}, player:playerStats, trainingPoints:0
+  };
+  if (played && p.matches.length && p.matches[0].comp === 'national' && p.matches[0].opponent === opponentName) p.matches[0].detail = detail;
+
   const trainingPoints = played
     ? awardTrainingPoints(2 + Math.round(minutes / 30) +
         Math.max(0, Math.round((rating - 6.2) * 3)) +
         goals * 3 + assists * 2 +
         (gf > ga ? 2 : gf === ga ? 1 : 0) + 2)
     : 0;
-  return {called, played, gf, ga, goals, assists, rating, minutes, opponent:opponentName, trainingPoints};
+  detail.trainingPoints = trainingPoints;
+  return {called, played, gf, ga, goals, assists, rating, minutes, opponent:opponentName, trainingPoints, detail};
 }
 function simulateInternational(){
   const p = S.player;
@@ -2311,6 +2427,7 @@ function runNationalTournament(kind, year){
   const groups = Array.from({length:groupCount}, () => []);
   selected.forEach((e,i) => groups[i % groupCount].push(e));
   let playerGoals = 0, playerAssists = 0, playerMatches = 0;
+  const playerDetails = [];
   const groupResults = [];
   const groupStandings = groups.map(g => {
     const table = {};
@@ -2325,6 +2442,7 @@ function runNationalTournament(kind, year){
           const pm = playNationalMatch(opp.name, opp.strength, 'national', `Турнир ${year}`);
           if (playerIsA){ ga = pm.gf; gb = pm.ga; } else { ga = pm.ga; gb = pm.gf; }
           if (pm.played){ playerMatches++; playerGoals += pm.goals; playerAssists += pm.assists; }
+          if (pm.detail) playerDetails.push({...pm.detail, stage:'Групповой этап'});
         } else {
           const r = simulateAbstractNat(a.strength, b.strength);
           ga = r.gf; gb = r.ga;
@@ -2361,6 +2479,7 @@ function runNationalTournament(kind, year){
         const pm = playNationalMatch(opp.name, opp.strength, 'national', `Турнир ${year}`);
         if (playerIsA){ ga = pm.gf; gb = pm.ga; } else { ga = pm.ga; gb = pm.gf; }
         if (pm.played){ playerMatches++; playerGoals += pm.goals; playerAssists += pm.assists; }
+        if (pm.detail) playerDetails.push({...pm.detail, stage:stageName});
       } else {
         const r = simulateAbstractNat(a.strength, b.strength);
         ga = r.gf; gb = r.ga;
@@ -2387,7 +2506,7 @@ function runNationalTournament(kind, year){
     winner: champion ? champion.name : '—',
     playerTrophy,
     playerGoals, playerAssists, playerMatches,
-    groupResults, knockout
+    groupResults, knockout, details: playerDetails
   };
 }
 function computeAwards(ctx){

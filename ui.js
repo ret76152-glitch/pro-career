@@ -754,7 +754,7 @@ function renderClub(host){
       <div class="club-hero-stats">
         <div><b>${p.overall}</b><span>твой OVR</span></div>
         <div><b>${squad.length}</b><span>в заявке</span></div>
-        <div><b>${fmtShort(p.value)} €</b><span>стоимость</span></div>
+        <div><b>${fmtShort(p.value)} ₴</b><span>стоимость</span></div>
       </div>
     </section>
     <div class="two-col">
@@ -1402,7 +1402,9 @@ function renderNational(host){
             <div class="summary-row"><span>Матчей игрока</span><b>${latest.playerMatches}</b></div>
             <div class="summary-row"><span>Голы / ассисты</span><b>${latest.playerGoals} / ${latest.playerAssists}</b></div>
             <div class="summary-row"><span>Твой трофей</span><b class="${latest.playerTrophy?'pos':''}">${latest.playerTrophy?'да':'—'}</b></div>
-          </div>` : ''}
+          </div>
+          ${(latest.details||[]).length ? `<div class="panel-head" style="margin-top:12px"><h3>Матчи на турнире</h3></div><div style="display:flex;gap:7px;flex-wrap:wrap">${latest.details.map((d,i)=>`<button class="btn small ghost" onclick="openNationalDetail(${i})">▶ ${esc(d.stage||'Матч')} · ${esc(d.awayName)} ${d.homeGoals}:${d.awayGoals}</button>`).join('')}</div>` : ''}
+          ${(latest.groupResults||[]).length ? `<div class="panel-head" style="margin-top:12px"><h3>Результаты группы</h3></div><div class="news-list">${latest.groupResults.filter(r=>r.a===p.country||r.b===p.country).map(r=>`<div class="news-item"><span class="news-dot"></span><div>${esc(r.a)} ${r.ga}:${r.gb} ${esc(r.b)}</div></div>`).join('')}</div>` : ''}` : ''}
         <div class="panel-head" style="margin-top:16px"><h3>Трофеи сборной</h3></div>
         <div class="award-list">
           ${p.trophies.filter(t=>t.type==='world'||t.type==='euro').map(t=>`<div class="award-row"><span>🌍</span><b>${esc(t.name)}</b><span>${t.season}</span></div>`).join('') || '<div class="empty-small">Пока нет трофеев со сборной.</div>'}
@@ -1684,7 +1686,7 @@ function openContractModal(){
       <div class="summary-row"><span>Рекомендуемая</span><b>${fmtMoney(fair)}/нед</b></div>
       <div class="summary-row"><span>Текущий срок</span><b>${p.contractYears} г.</b></div>
     </div>
-    <label class="field">Новая зарплата, €/нед
+    <label class="field">Новая зарплата, ₴/нед
       <input id="contract-wage" type="number" min="100" value="${Math.round(fair)}">
     </label>
     <label class="field">Продлить на
@@ -1710,7 +1712,7 @@ function openWageModal(){
       <div class="summary-row"><span>Сейчас</span><b>${fmtMoney(p.wage)}/нед</b></div>
       <div class="summary-row"><span>Рекомендуемая</span><b>${fmtMoney(fairWage())}/нед</b></div>
     </div>
-    <label class="field">Запросить, €/нед
+    <label class="field">Запросить, ₴/нед
       <input id="wage-request" type="number" min="${p.wage}" value="${Math.round(fairWage()*1.1)}">
     </label>
     <button class="btn wide" onclick="submitWage()">Начать переговоры</button>`);
@@ -2160,6 +2162,12 @@ function openWeeklyMatch(i){
   if (!d){ toast('Детали матча недоступны','bad'); return; }
   openMatchViewer(d);
 }
+function openNationalDetail(idx){
+  const latest = (S.season.summary && S.season.summary.national) || S.season.tournament;
+  const d = latest && latest.details ? latest.details[idx] : null;
+  if (!d){ toast('Детали матча недоступны', 'bad'); return; }
+  openMatchViewer(d);
+}
 function openLogMatch(idx){
   const m = (S.player.matches || [])[idx];
   if (!m || !m.detail){ toast('Детали этого матча недоступны','bad'); return; }
@@ -2577,10 +2585,139 @@ function closeModal(){
 }
 
 /* ============================================================
+   SETTINGS / SAVES / MUSIC
+   ============================================================ */
+function openSettings(){
+  const slots = [0,1,2].map(saveSlotMeta);
+  openModal(`
+    <div class="modal-head"><div><div class="kicker">PRO CAREER</div><h3>Настройки</h3></div><button class="icon-btn" onclick="closeModal()">✕</button></div>
+    <div class="panel-head"><h3>Сохранения</h3><span class="muted">3 слота</span></div>
+    <div class="save-slots">
+      ${slots.map(s => `<div class="save-slot ${s.empty ? 'empty' : ''}">
+        <div class="save-slot-num">${s.slot + 1}</div>
+        <div class="save-slot-info">
+          <b>${s.empty ? 'Пустой слот' : esc(s.name)}</b>
+          <span>${s.empty ? '—' : `${esc(s.club)} · ${seasonLabel(s.season)} · ${s.age} лет · ${s.overall} OVR`}</span>
+          <small>${s.savedAt ? new Date(s.savedAt).toLocaleString('ru-RU') : ''}</small>
+        </div>
+        <div class="save-slot-actions">
+          <button class="btn small ghost" onclick="saveToSlotUI(${s.slot})" ${S && !S.player.retired ? '' : 'disabled'}>Сохранить</button>
+          <button class="btn small ghost" onclick="loadFromSlotUI(${s.slot})" ${s.empty ? 'disabled' : ''}>Загрузить</button>
+          <button class="btn small ghost" onclick="deleteSlotUI(${s.slot})" ${s.empty ? 'disabled' : ''}>Удалить</button>
+        </div>
+      </div>`).join('')}
+    </div>
+    <div class="panel-head" style="margin-top:18px"><h3>Музыка</h3><span class="muted">фоновая</span></div>
+    <button class="btn ${musicPref ? '' : 'ghost'} wide" onclick="toggleMusic(); openSettings()">${musicPref ? '🎵 Музыка включена' : '🔇 Музыка выключена'}</button>
+    <div class="cost-card" style="margin-top:12px">Основная валюта — гривна (₴). Автосохранение пишется в активный слот, вручную можно сохранить в любой из трёх.</div>`);
+}
+function saveToSlotUI(slot){
+  if (!S){ toast('Нет активной карьеры', 'bad'); return; }
+  saveGame(slot);
+  toast(`Сохранено в слот ${slot + 1}`, 'good');
+  openSettings();
+}
+function loadFromSlotUI(slot){
+  if (!loadGame(slot)){ toast('Слот пуст', 'bad'); return; }
+  closeModal();
+  if (S.player.retired){ renderRetirement(); }
+  else { enterGame(); view = 'hub'; render(); }
+  toast(`Загружен слот ${slot + 1}`, 'good');
+}
+function deleteSlotUI(slot){
+  if (!confirm(`Удалить сохранение в слоте ${slot + 1}?`)) return;
+  deleteSaveSlot(slot);
+  toast('Сохранение удалено', 'info');
+  openSettings();
+}
+
+let musicPref = (() => { try { return localStorage.getItem('pro_career_music') === '1'; } catch(e){ return false; } })();
+let musicCtx = null, musicMaster = null, musicFilter = null, musicTimer = null, musicOscs = [], musicStarted = false;
+function updateMusicFab(){
+  const b = document.getElementById('music-fab');
+  if (!b) return;
+  b.classList.toggle('on', musicStarted);
+  b.textContent = musicStarted ? '🎵' : '🔇';
+}
+function startMusic(){
+  if (musicStarted) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    musicCtx = musicCtx || new Ctx();
+    if (musicCtx.state === 'suspended') musicCtx.resume();
+    musicMaster = musicCtx.createGain();
+    musicMaster.gain.value = 0;
+    musicMaster.connect(musicCtx.destination);
+    musicMaster.gain.linearRampToValueAtTime(.055, musicCtx.currentTime + 2);
+    musicFilter = musicCtx.createBiquadFilter();
+    musicFilter.type = 'lowpass';
+    musicFilter.frequency.value = 900;
+    musicFilter.connect(musicMaster);
+    [110, 164.81, 220, 329.63].forEach((f, i) => {
+      const o = musicCtx.createOscillator();
+      o.type = i % 2 ? 'sine' : 'triangle';
+      o.frequency.value = f;
+      o.detune.value = (i - 1.5) * 4;
+      const g = musicCtx.createGain();
+      g.gain.value = .16 / (i + 1);
+      o.connect(g); g.connect(musicFilter); o.start();
+      musicOscs.push(o);
+    });
+    const lfo = musicCtx.createOscillator();
+    lfo.frequency.value = .06;
+    const lfoGain = musicCtx.createGain();
+    lfoGain.gain.value = 320;
+    lfo.connect(lfoGain); lfoGain.connect(musicFilter.frequency); lfo.start();
+    musicOscs.push(lfo);
+    const notes = [220, 261.63, 329.63, 392, 440, 392, 329.63, 261.63];
+    let step = 0;
+    musicTimer = setInterval(() => {
+      if (!musicCtx) return;
+      const t = musicCtx.currentTime;
+      const o = musicCtx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = notes[step++ % notes.length];
+      const g = musicCtx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(.03, t + .08);
+      g.gain.exponentialRampToValueAtTime(.0001, t + 2.2);
+      o.connect(g); g.connect(musicFilter); o.start(t); o.stop(t + 2.3);
+    }, 2400);
+    musicStarted = true;
+    updateMusicFab();
+  } catch(e){ musicStarted = false; }
+}
+function stopMusic(){
+  musicStarted = false;
+  if (musicTimer){ clearInterval(musicTimer); musicTimer = null; }
+  try {
+    if (musicMaster) musicMaster.gain.linearRampToValueAtTime(0, musicCtx.currentTime + .5);
+    musicOscs.forEach(o => { try { o.stop(musicCtx.currentTime + .6); } catch(e){} });
+    musicOscs = [];
+    setTimeout(() => {
+      if (!musicStarted && musicCtx){ try { musicCtx.close(); } catch(e){} musicCtx = null; musicMaster = null; musicFilter = null; }
+    }, 800);
+  } catch(e){}
+  updateMusicFab();
+}
+function toggleMusic(){
+  musicPref = !musicPref;
+  try { localStorage.setItem('pro_career_music', musicPref ? '1' : '0'); } catch(e){}
+  if (musicPref) startMusic(); else stopMusic();
+  updateMusicFab();
+}
+
+/* ============================================================
    INIT
    ============================================================ */
 function init(){
   buildSetup();
+  updateMusicFab();
+  if (musicPref){
+    const once = () => { if (musicPref) startMusic(); document.removeEventListener('click', once); };
+    document.addEventListener('click', once);
+  }
   if (loadGame()){
     enterGame();
     if (S.player.retired) renderRetirement();

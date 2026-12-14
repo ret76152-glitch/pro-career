@@ -481,7 +481,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const fmt = n => Math.round(n).toLocaleString('ru-RU');
 const fmtMoney = n => {
   const v = Math.round(n);
-  return (v<0?'−':'') + Math.abs(v).toLocaleString('ru-RU') + ' €';
+  return (v<0?'−':'') + Math.abs(v).toLocaleString('ru-RU') + ' ₴';
 };
 const fmtShort = n => {
   n = Math.round(n);
