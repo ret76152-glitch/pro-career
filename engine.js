@@ -251,6 +251,8 @@ function initSeason(year){
   };
   S.season.calendar = buildCalendar();
   S.sponsorOffers = [];
+  // Трансферное окно перед сезоном: составы лиги меняются, лучшие переходы попадают в новости.
+  logSeasonTransfers(year);
 }
 function buildCalendar(){
   const weeks = [];
@@ -1096,11 +1098,18 @@ function playMatch(comp, opponent, home, dateStr){
     }
   }
   const boost = played ? (p.overall - club.prestige) * .12 : 0;
-  const teamS = club.prestige + boost + (home ? 3.5 : 0) + (p.form - 60) * .02;
-  const oppS = opponent.prestige + (home ? 0 : 3.5);
+  // Дома играть заметно проще, на выезде — тяжелее. Но исход не гарантирован:
+  // пуассоновские голы оставляют шанс и на домашнее поражение, и на выездную победу.
+  const HOME_ADV = 6.5;
+  const teamS = club.prestige + boost + (home ? HOME_ADV : 0) + (p.form - 60) * .02;
+  const oppS = opponent.prestige + (home ? 0 : HOME_ADV);
   const diff = teamS - oppS;
-  const gf = poisson(clamp(1.25 + diff/16, .12, 4.4));
-  const ga = poisson(clamp(1.25 - diff/16, .12, 4.4));
+  let gfL = clamp(1.22 + diff/14, .14, 4.4);
+  let gaL = clamp(1.22 - diff/14, .14, 4.4);
+  if (home){ gfL *= 1.12; gaL *= .88; }
+  else { gfL *= .88; gaL *= 1.12; }
+  const gf = poisson(gfL);
+  const ga = poisson(gaL);
 
   const playerSide = home ? 'home' : 'away';
   const oppSide = home ? 'away' : 'home';
@@ -1290,11 +1299,12 @@ function playMatch(comp, opponent, home, dateStr){
   };
 }
 function simulateAbstract(a, b, homeA){
-  const diff = a.prestige + (homeA ? 3.5 : 0) - b.prestige;
-  return {
-    gf: poisson(clamp(1.25 + diff/16, .12, 4.4)),
-    ga: poisson(clamp(1.25 - diff/16, .12, 4.4))
-  };
+  const diff = a.prestige + (homeA ? 6.5 : 0) - b.prestige;
+  let gfL = clamp(1.22 + diff/14, .14, 4.4);
+  let gaL = clamp(1.22 - diff/14, .14, 4.4);
+  if (homeA){ gfL *= 1.12; gaL *= .88; }
+  else { gfL *= .88; gaL *= 1.12; }
+  return { gf: poisson(gfL), ga: poisson(gaL) };
 }
 function simulateAbstractNat(a, b){
   const diff = a - b;

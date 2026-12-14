@@ -489,7 +489,7 @@ function renderNextMatch(){
       <div>
         <div class="nm-kicker">Предсезонный тур · ${esc(nm.destination)}</div>
         <div class="nm-teams">${clubBadge(currentClub(), 28)} <span>${esc(currentClub().name)}</span><span class="nm-vs">vs</span>${clubBadge(nm.opponent, 28)} <span>${esc(nm.opponent.name)}</span></div>
-        <div class="nm-meta">${esc(nm.date)} · Товарищеский матч · ${esc(nm.city)}</div>
+        <div class="nm-meta">${esc(nm.date)} · Товарищеский матч · ${esc(nm.city)} · ✈️ в гостях — будет тяжело</div>
       </div>
       <div class="nm-actions">
         <span class="nm-tag">Тур</span>
@@ -502,7 +502,7 @@ function renderNextMatch(){
     <div>
       <div class="nm-kicker">Следующий матч · ${nm.home ? 'дома' : 'в гостях'}</div>
       <div class="nm-teams">${clubBadge(currentClub(), 28)} <span>${esc(currentClub().name)}</span><span class="nm-vs">vs</span>${clubBadge(nm.opponent, 28)} <span>${esc(nm.opponent.name)}</span></div>
-      <div class="nm-meta">${esc(nm.date)} · Лига, тур ${nm.round}${cal.cup ? ' · Кубок' : ''}${cal.ucl ? ' · Лига чемпионов' : ''}</div>
+      <div class="nm-meta">${esc(nm.date)} · Лига, тур ${nm.round}${cal.cup ? ' · Кубок' : ''}${cal.ucl ? ' · Лига чемпионов' : ''} · ${nm.home ? '🏠 дома — играем при своих' : '✈️ в гостях — будет тяжело'}</div>
     </div>
     <div class="nm-actions">
       <span class="nm-tag">Тур ${nm.round}</span>
@@ -581,6 +581,31 @@ function renderOffseasonHub(host){
       </section>
     </div>`;
 }
+function recentForm(clubId, n){
+  const L = S && S.season ? S.season.league : null;
+  if (!L || !Array.isArray(L.results)) return [];
+  return L.results
+    .filter(r => r.homeId === clubId || r.awayId === clubId)
+    .sort((a,b) => b.round - a.round)
+    .slice(0, n)
+    .map(r => {
+      const home = r.homeId === clubId;
+      const gf = home ? r.hg : r.ag;
+      const ga = home ? r.ag : r.hg;
+      return { round:r.round, home, gf, ga, res: gf > ga ? 'win' : gf === ga ? 'draw' : 'loss' };
+    })
+    .reverse(); // слева старые, справа свежие
+}
+function formDotsHTML(clubId){
+  const n = 5;
+  const form = recentForm(clubId, n);
+  let html = '';
+  for (let i = form.length; i < n; i++) html += '<i class="form-dot empty" title="нет матча"></i>';
+  form.forEach(r => {
+    html += `<i class="form-dot ${r.res}" title="Тур ${r.round}: ${r.gf}:${r.ga} ${r.home ? 'дома' : 'в гостях'}"></i>`;
+  });
+  return `<span class="form-dots">${html}</span>`;
+}
 function renderHub(host){
   if (S.season.phase === 'offseason'){ renderOffseasonHub(host); return; }
   const p = S.player;
@@ -615,6 +640,7 @@ function renderHub(host){
           <div class="summary-grid">
             <div class="summary-row"><span>Забито</span><b class="pos">${gf}</b></div>
             <div class="summary-row"><span>Пропущено</span><b class="${ga ? 'neg' : ''}">${ga}</b></div>
+            <div class="summary-row"><span>Форма (5)</span><b>${formDotsHTML(club.id)}</b></div>
           </div>
         </section>
         <section class="panel">
@@ -681,6 +707,7 @@ function renderClub(host){
           <span>${esc(roleLabel(p.squadStatus))}</span>
           <span>Контракт: ${p.contractYears} г.</span>
         </div>
+        <div class="club-form-row"><span class="kicker">Форма (5)</span>${formDotsHTML(club.id)}</div>
       </div>
       <div class="club-hero-stats">
         <div><b>${p.overall}</b><span>твой OVR</span></div>

@@ -563,8 +563,10 @@ function totalFollowers(p){
 
 /* ---------------- squads ---------------- */
 const SQUAD_CACHE = {};
-const GENERIC_FIRST = ['Алекс','Даниэль','Марко','Лукас','Иван','Матео','Ноа','Леон','Тиаго','Роман','Андрей','Кевин','Мусса','Хави','Эрик','Самир','Томас','Джереми'];
-const GENERIC_LAST = ['Силва','Гарсия','Мюллер','Ковач','Дюпон','Росси','Сантос','Иванов','Ким','Окафор','Лопес','Новак','Фернандес','Шмидт','Морено','Костич','Берг','Диас'];
+const WORLD_SQUAD_CACHE = {};
+const SQUAD_TRANSFER_LOG = {};
+const GENERIC_FIRST = ['Алекс','Даниэль','Марко','Лукас','Матео','Ноа','Леон','Тиаго','Роман','Андрей','Кевин','Мусса','Хави','Эрик','Самир','Томас','Джереми'];
+const GENERIC_LAST = ['Силва','Гарсия','Мюллер','Ковач','Дюпон','Росси','Сантос','Ким','Окафор','Лопес','Новак','Фернандес','Шмидт','Морено','Костич','Берг','Диас'];
 const GENERIC_COUNTRIES = ['Бразилия','Испания','Франция','Германия','Англия','Португалия','Нидерланды','Аргентина','Италия','Бельгия','Уругвай','Колумбия'];
 function clubByName(name){
   return CLUBS.find(c => c.name === name) || null;
@@ -587,36 +589,108 @@ function uniqueSquadName(seed, index, used){
     attempt++;
   }
 }
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function squadEntryForYear(entry, offset){
+  const age = clamp(entry[3] + offset, 16, 42);
+  let overall = entry[2];
+  if (offset !== 0){
+    if (entry[3] <= 23) overall += offset * 1.15;
+    else if (entry[3] >= 31) overall -= offset * .8;
+    else overall += offset * .25;
+  }
+  return {
+    name: entry[0], pos: entry[1],
+    overall: clamp(Math.round(overall), 52, 97),
+    age, country: entry[4]
+  };
+}
+/* Собирает составы всей лиги на сезон и применяет детерминированные трансферы.
+   Один и тот же сезон всегда даёт одни и те же переходы — можно перезагружать игру. */
+function buildLeagueSquads(leagueId, year){
+  const key = leagueId + ':' + year;
+  if (WORLD_SQUAD_CACHE[key]) return WORLD_SQUAD_CACHE[key];
+  const league = LEAGUE_BY_ID[leagueId];
+  if (!league) return {};
+  const offset = year - 2026;
+  const map = {};
+  league.clubIds.forEach(id => {
+    const club = CLUB_BY_ID[id];
+    const raw = club && window.REAL_SQUADS_FULL ? window.REAL_SQUADS_FULL[club.name] : null;
+    if (!raw || raw.length < 18) return;
+    map[id] = raw.map(p => squadEntryForYear(p, offset));
+  });
+  const ids = Object.keys(map);
+  const transfers = [];
+  if (ids.length >= 4){
+    const rnd = mulberry32(hashStr(key));
+    const pick = arr => arr[Math.floor(rnd() * arr.length)];
+    const moved = new Set();
+    // Каждый клуб лиги проводит минимум одну сделку за межсезонье.
+    const swapCount = ids.length;
+    for (let i = 0; i < swapCount; i++){
+      const a = ids[i % ids.length];
+      let b = pick(ids);
+      if (b === a) b = pick(ids.filter(x => x !== a));
+      if (!b || a === b) continue;
+      const sa = map[a], sb = map[b];
+      if (!sa || !sb) continue;
+      const ia = Math.floor(rnd() * sa.length);
+      if (moved.has(sa[ia].name)) continue;
+      let ib = sb.findIndex(p => p.pos === sa[ia].pos && !moved.has(p.name));
+      if (ib < 0) ib = sb.findIndex(p => !moved.has(p.name));
+      if (ib < 0) continue;
+      const pa = sa[ia], pb = sb[ib];
+      sa[ia] = { ...pb };
+      sb[ib] = { ...pa };
+      moved.add(pa.name); moved.add(pb.name);
+      transfers.push({ from: CLUB_BY_ID[a].name, to: CLUB_BY_ID[b].name, player: pa.name, pos: pa.pos, overall: pa.overall });
+      transfers.push({ from: CLUB_BY_ID[b].name, to: CLUB_BY_ID[a].name, player: pb.name, pos: pb.pos, overall: pb.overall });
+    }
+  }
+  WORLD_SQUAD_CACHE[key] = map;
+  SQUAD_TRANSFER_LOG[key] = transfers;
+  return map;
+}
+function logSeasonTransfers(year){
+  if (typeof S === 'undefined' || !S || !S.season || !S.season.leagueId) return;
+  const key = S.season.leagueId + ':' + year;
+  buildLeagueSquads(S.season.leagueId, year);
+  const log = SQUAD_TRANSFER_LOG[key] || [];
+  if (!log.length) return;
+  log.slice().sort((a,b) => b.overall - a.overall).slice(0,4).forEach(t => {
+    addNews(`Трансфер: ${t.player} перешёл из ${t.from} в ${t.to}.`, 'info');
+  });
+}
 function getSquad(club){
   if (!club) return [];
   const year = (typeof S !== 'undefined' && S && S.season ? S.season.year : 2026);
   const cacheKey = club.id + ':' + year;
   if (SQUAD_CACHE[cacheKey]) return SQUAD_CACHE[cacheKey];
 
+  // Основной путь: реальные составы + сезонные трансферы
+  const leagueSquads = buildLeagueSquads(club.leagueId, year);
+  if (leagueSquads[club.id] && leagueSquads[club.id].length >= 18){
+    SQUAD_CACHE[cacheKey] = leagueSquads[club.id];
+    return leagueSquads[club.id];
+  }
+
+  // Резервный путь, если для клуба нет данных
   const offset = year - 2026;
   const used = new Set();
   const squad = [];
-
-  // Реальные звёзды клуба, если они есть
   if (REAL_SQUADS[club.name]){
     REAL_SQUADS[club.name].forEach(p => {
-      const age = clamp(p[3] + offset, 16, 42);
-      let overall = p[2];
-      if (offset !== 0){
-        if (p[3] <= 23) overall += offset * 1.15;
-        else if (p[3] >= 31) overall -= offset * .8;
-        else overall += offset * .25;
-      }
       used.add(p[0]);
-      squad.push({
-        name: p[0], pos: p[1],
-        overall: clamp(Math.round(overall), 52, 96),
-        age, country: p[4]
-      });
+      squad.push(squadEntryForYear(p, offset));
     });
   }
-
-  // Добиваем заявку до полного состава из 23 игроков
   const required = {};
   SQUAD_TEMPLATE.forEach(pos => { required[pos] = (required[pos] || 0) + 1; });
   const counts = {};
@@ -626,7 +700,6 @@ function getSquad(club){
     const missing = required[pos] - (counts[pos] || 0);
     for (let i=0;i<missing;i++) needed.push(pos);
   });
-
   needed.forEach((pos, idx) => {
     const h = hashStr(club.id + ':' + year + ':' + pos + ':' + idx);
     const name = uniqueSquadName(club.id + ':' + year, idx, used);
@@ -643,7 +716,6 @@ function getSquad(club){
       country
     });
   });
-
   SQUAD_CACHE[cacheKey] = squad;
   return squad;
 }
