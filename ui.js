@@ -606,6 +606,21 @@ function formDotsHTML(clubId){
   });
   return `<span class="form-dots">${html}</span>`;
 }
+function hubLeadersPanel(){
+  const L = S && S.season ? S.season.league : null;
+  if (!L) return '';
+  const goals = leagueLeaders(L, 'goal', 3);
+  const assists = leagueLeaders(L, 'assist', 3);
+  const mini = list => list.length
+    ? list.map(r => `<div class="leader-mini-row"><span>${esc(r.name)}</span><b>${r.count}</b></div>`).join('')
+    : '<div class="muted small">Пока нет данных.</div>';
+  return `<section class="panel">
+    <div class="panel-head"><h3>Лидеры лиги</h3><button class="link-btn" onclick="openLeadersTab()">Все →</button></div>
+    <div class="leader-head">Бомбардиры</div><div class="leader-mini">${mini(goals)}</div>
+    <div class="leader-head">Ассистенты</div><div class="leader-mini">${mini(assists)}</div>
+    <div class="summary-row" style="margin-top:8px"><span>Новости</span><b><button class="link-btn" onclick="openNewsTab()">Все новости →</button></b></div>
+  </section>`;
+}
 function renderHub(host){
   if (S.season.phase === 'offseason'){ renderOffseasonHub(host); return; }
   const p = S.player;
@@ -643,6 +658,7 @@ function renderHub(host){
             <div class="summary-row"><span>Форма (5)</span><b>${formDotsHTML(club.id)}</b></div>
           </div>
         </section>
+        ${hubLeadersPanel()}
         <section class="panel">
           <div class="panel-head"><h3>Трансферы</h3><span class="muted">${isTransferWindow() ? 'окно открыто' : 'окно закрыто'}</span></div>
           ${offers.length ? `<div class="summary-row"><span>Предложений</span><b>${offers.length}</b></div><button class="btn ghost wide" style="margin-top:10px" onclick="go('transfers')">Открыть трансферы</button>` : `<div class="empty-small">${isTransferWindow() ? 'Предложений пока нет. Запроси варианты у агента.' : 'Следующее окно — зимой или летом.'}</div>`}
@@ -923,11 +939,11 @@ function fixtureDate(roundNo){
   return shortDate(addDaysISO(`${S.season.year}-07-01`, idx*7));
 }
 function renderMatches(host){
-  const tabs = [['fixtures','Календарь'],['table','Таблица'],['cup','Кубок'],['ucl','Лига чемпионов'],['tour','Тур'],['log','Мои матчи']];
+  const tabs = [['fixtures','Календарь'],['table','Таблица'],['leaders','Лидеры'],['news','Новости'],['cup','Кубок'],['ucl','Лига чемпионов'],['tour','Тур'],['log','Мои матчи']];
   host.innerHTML = `
     <div class="page-head"><div><h2>Матчи</h2><p>Результаты, турнирные таблицы и полная статистика игрока. Матчи симулируются автоматически.</p></div></div>
     <div class="tabs">${tabs.map(([id,label])=>`<button class="tab ${uiState.matchTab===id?'active':''}" onclick="setMatchTab('${id}')">${label}</button>`).join('')}</div>
-    <div id="match-body">${uiState.matchTab==='table'?matchesTable():uiState.matchTab==='cup'?matchesCup():uiState.matchTab==='ucl'?matchesUCL():uiState.matchTab==='tour'?matchesTour():uiState.matchTab==='log'?matchesLog():matchesFixtures()}</div>`;
+    <div id="match-body">${uiState.matchTab==='table'?matchesTable():uiState.matchTab==='leaders'?matchesLeaders():uiState.matchTab==='news'?matchesNews():uiState.matchTab==='cup'?matchesCup():uiState.matchTab==='ucl'?matchesUCL():uiState.matchTab==='tour'?matchesTour():uiState.matchTab==='log'?matchesLog():matchesFixtures()}</div>`;
 }
 function matchesFixtures(){
   const L = S.season.league;
@@ -954,6 +970,39 @@ function matchesFixtures(){
   });
   return `<section class="panel"><div class="panel-head"><h3>Календарь</h3><span class="muted">${esc(LEAGUE_BY_ID[L.id].name)} · ${L.round} из ${L.fixtures.length} туров</span></div>
     <div class="fixture-list">${rows.join('') || '<div class="empty-small">Календарь пуст.</div>'}</div></section>`;
+}
+function matchesLeaders(){
+  const L = S.season.league;
+  if (!L) return '<div class="empty-state">Лидеры недоступны.</div>';
+  const goals = leagueLeaders(L, 'goal', 12);
+  const assists = leagueLeaders(L, 'assist', 12);
+  const render = list => list.length ? list.map((r,i) => {
+    const club = CLUB_BY_ID[r.clubId];
+    const me = r.clubId === S.player.clubId;
+    return `<div class="leader-row ${me ? 'me' : ''}">
+      <span class="leader-pos">${i+1}</span>
+      <span class="leader-name">${esc(r.name)}</span>
+      <span class="leader-club">${club ? clubBadge(club,16) : ''}<span>${club ? esc(club.name) : ''}</span></span>
+      <b class="leader-count">${r.count}</b>
+    </div>`;
+  }).join('') : '<div class="empty-small">Пока нет данных. Сыграй несколько туров.</div>';
+  return `<div class="two-col">
+    <section class="panel"><div class="panel-head"><h3>Лучшие бомбардиры</h3><span class="muted">голы</span></div><div class="leader-list">${render(goals)}</div></section>
+    <section class="panel"><div class="panel-head"><h3>Лучшие ассистенты</h3><span class="muted">передачи</span></div><div class="leader-list">${render(assists)}</div></section>
+  </div>`;
+}
+function matchesNews(){
+  const news = (S.news || []).slice(0, 50);
+  return `<section class="panel"><div class="panel-head"><h3>Новости</h3><span class="muted">${news.length}</span></div>
+    <div class="news-list">${news.length ? news.map(n => `<div class="news-item"><span class="news-dot"></span><div>${esc(n.text)}<div class="news-time">${n.date ? shortDate(n.date) : ''}${n.week !== undefined ? ' · неделя ' + (n.week + 1) : ''}</div></div></div>`).join('') : '<div class="empty-small">Новостей пока нет.</div>'}</div></section>`;
+}
+function openLeadersTab(){
+  view = 'matches'; uiState.matchTab = 'leaders'; render();
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+function openNewsTab(){
+  view = 'matches'; uiState.matchTab = 'news'; render();
+  window.scrollTo({top:0, behavior:'smooth'});
 }
 function matchesTable(){
   const L = S.season.league;

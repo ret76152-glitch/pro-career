@@ -343,7 +343,9 @@ function initLeague(leagueId){
     fixtures: leagueFixtureRounds(leagueId),
     round: 0,
     table: emptyTable(ids),
-    results: []
+    results: [],
+    scorers: {},
+    assists: {}
   };
 }
 function initLeagueAtRound(leagueId, playedRounds){
@@ -430,6 +432,64 @@ function updateTable(table, homeId, awayId, hg, ag){
   if (hg > ag){ h.w++; h.pts += 3; a.l++; }
   else if (hg < ag){ a.w++; a.pts += 3; h.l++; }
   else { h.d++; a.d++; h.pts++; a.pts++; }
+}
+/* ---------------- бомбардиры и ассистенты лиги ---------------- */
+function pickScorerFromSquad(squad){
+  if (!squad || !squad.length) return null;
+  const weights = squad.map(p => {
+    if (p.pos === 'ST') return 8;
+    if (['LW','RW','CAM'].includes(p.pos)) return 5;
+    if (['CM','CDM'].includes(p.pos)) return 2;
+    if (p.pos === 'GK') return .05;
+    return .6;
+  });
+  const total = weights.reduce((a,b) => a + b, 0);
+  let r = Math.random() * total;
+  for (let i=0;i<squad.length;i++){
+    r -= weights[i];
+    if (r <= 0) return squad[i];
+  }
+  return squad[squad.length - 1];
+}
+function creditLeagueStat(L, kind, clubId, name){
+  if (!L || !clubId || !name) return;
+  const map = kind === 'assist' ? (L.assists = L.assists || {}) : (L.scorers = L.scorers || {});
+  const key = clubId + '|' + name;
+  if (!map[key]) map[key] = {name, clubId, count:0};
+  map[key].count++;
+}
+function creditAbstractGoals(L, clubId, goals){
+  if (!goals) return;
+  const club = CLUB_BY_ID[clubId];
+  if (!club) return;
+  const squad = getSquad(club);
+  for (let i=0;i<goals;i++){
+    const scorer = pickScorerFromSquad(squad);
+    if (!scorer) break;
+    creditLeagueStat(L, 'goal', clubId, scorer.name);
+    if (Math.random() < .6){
+      const assistant = pickScorerFromSquad(squad.filter(p => p.name !== scorer.name));
+      if (assistant) creditLeagueStat(L, 'assist', clubId, assistant.name);
+    }
+  }
+}
+function creditPlayerMatch(L, pm, playerClubId, opponentId){
+  const events = pm && pm.detail ? pm.detail.events : null;
+  if (!events || !pm.detail) return;
+  const playerSide = pm.detail.playerSide;
+  events.forEach(e => {
+    if (e.type !== 'goal') return;
+    const clubId = e.team === playerSide ? playerClubId : opponentId;
+    if (e.scorer) creditLeagueStat(L, 'goal', clubId, e.scorer);
+    if (e.assist) creditLeagueStat(L, 'assist', clubId, e.assist);
+  });
+}
+function leagueLeaders(L, kind, limit){
+  const map = kind === 'assist' ? (L && L.assists) : (L && L.scorers);
+  if (!map) return [];
+  return Object.values(map)
+    .sort((a,b) => b.count - a.count || String(a.name).localeCompare(String(b.name)))
+    .slice(0, limit || 10);
 }
 function dateFromISO(iso){
   return new Date(iso + 'T12:00:00');
@@ -1147,23 +1207,23 @@ function playMatch(comp, opponent, home, dateStr){
       goals++;
       goalMinutes.push(minute);
       const assist = myScorer();
-      events.push({minute, type:'goal', team:playerSide, title:'Гол!', text:`${playerName} забивает!${assist ? ' Ассист: ' + assist + '.' : ''}`, playerGoal:true});
+      events.push({minute, type:'goal', team:playerSide, title:'Гол!', text:`${playerName} забивает!${assist ? ' Ассист: ' + assist + '.' : ''}`, playerGoal:true, scorer:playerName, assist:assist || null});
     } else if (canInvolve && Math.random() < assistChance){
       assists++;
       assistMinutes.push(minute);
       const scorer = myScorer();
-      events.push({minute, type:'goal', team:playerSide, title:'Гол!', text:`${scorer} забивает после паса ${playerName}.`, playerAssist:true});
+      events.push({minute, type:'goal', team:playerSide, title:'Гол!', text:`${scorer} забивает после паса ${playerName}.`, playerAssist:true, scorer, assist:playerName});
     } else {
       const scorer = myScorer();
       const assist = Math.random() < .55 ? myScorer(scorer) : null;
-      events.push({minute, type:'goal', team:playerSide, title:'Гол!', text:`Забивает ${scorer}${assist ? ' (ассист: ' + assist + ')' : ''}.`});
+      events.push({minute, type:'goal', team:playerSide, title:'Гол!', text:`Забивает ${scorer}${assist ? ' (ассист: ' + assist + ')' : ''}.`, scorer, assist:assist || null});
     }
   }
   for (let i=0;i<ga;i++){
     const minute = ri(1,90);
     const scorer = oppScorer();
     const assist = Math.random() < .5 ? oppScorer(scorer) : null;
-    events.push({minute, type:'goal', team:oppSide, title:'Гол соперника', text:`${scorer} забивает${assist ? ' (ассист: ' + assist + ')' : ''}.`});
+    events.push({minute, type:'goal', team:oppSide, title:'Гол соперника', text:`${scorer} забивает${assist ? ' (ассист: ' + assist + ')' : ''}.`, scorer, assist:assist || null});
   }
 
   if (played){
@@ -1330,9 +1390,12 @@ function simulateLeagueRound(){
       hg = playerHome ? pm.gf : pm.ga;
       ag = playerHome ? pm.ga : pm.gf;
       out.push(pm);
+      creditPlayerMatch(L, pm, S.player.clubId, playerHome ? awayId : homeId);
     } else {
       const res = simulateAbstract(home, away, true);
       hg = res.gf; ag = res.ga;
+      creditAbstractGoals(L, homeId, hg);
+      creditAbstractGoals(L, awayId, ag);
     }
     updateTable(L.table, homeId, awayId, hg, ag);
     L.results.push({round:roundNo, homeId, awayId, hg, ag});
@@ -1347,6 +1410,8 @@ function simulateLeagueRoundAbstract(L){
   fixtures.forEach(([homeId, awayId]) => {
     const res = simulateAbstract(CLUB_BY_ID[homeId], CLUB_BY_ID[awayId], true);
     updateTable(L.table, homeId, awayId, res.gf, res.ga);
+    creditAbstractGoals(L, homeId, res.gf);
+    creditAbstractGoals(L, awayId, res.ga);
     L.results.push({round:roundNo, homeId, awayId, hg:res.gf, ag:res.ga});
   });
   L.round++;
