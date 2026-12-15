@@ -215,7 +215,7 @@ function generateOffers(player){
   return offers.slice(0,6);
 }
 function preparePlayer(input){
-  pendingStartYear = clamp(+input.startYear || 2023, 2016, 2035);
+  pendingStartYear = clamp(+input.startYear || 2023, 2007, 2035);
   pendingPlayer = createPlayer(input);
   pendingOffers = generateOffers(pendingPlayer);
   return {player: pendingPlayer, offers: pendingOffers};
@@ -248,7 +248,7 @@ function startCareer(player, offer, startYear){
     createdAt: Date.now()
   };
   S.player.value = calcValue(player.overall, player.potential, player.age, player.reputation, CLUB_BY_ID[player.clubId].prestige, LEAGUE_BY_ID[CLUB_BY_ID[player.clubId].leagueId].wage);
-  const seasonYear = clamp(+startYear || 2023, 2016, 2035);
+  const seasonYear = clamp(+startYear || 2023, 2007, 2035);
   initSeason(seasonYear);
   addNews(`Подписан контракт: ${CLUB_BY_ID[player.clubId].name} (${offer.kind === 'academy' ? 'академия' : offer.role}).`, 'good');
   addNews(`Сезон ${seasonLabel(seasonYear)} стартует. Впереди предсезонная подготовка.`, 'info');
@@ -2128,8 +2128,12 @@ function playMatch(comp, opponent, home, dateStr){
   const gShare = GOAL_SHARE[p.position] || .1;
   const aShare = ASSIST_SHARE[p.position] || .1;
   const minuteFactor = played ? clamp(minutes/90, .12, 1) : 0;
-  const goalChance = played ? clamp(gShare * (.7 + p.attributes.shooting*.006 + p.form*.002) * minuteFactor, 0, .78) : 0;
-  const assistChance = played ? clamp(aShare * (.7 + p.attributes.passing*.006 + p.form*.002) * minuteFactor, 0, .72) : 0;
+  const ovrGoal = clamp(.45 + p.overall/70, .6, 1.8);
+  const ovrAssist = clamp(.5 + p.overall/80, .65, 1.7);
+  const posGoal = p.position === 'ST' ? 1.1 : p.position === 'CAM' ? 1.03 : 1;
+  const posAssist = ['CAM','CM','LW','RW','LB','RB'].includes(p.position) ? 1.08 : 1;
+  const goalChance = played ? clamp(gShare * (.7 + p.attributes.shooting*.006 + p.form*.002) * ovrGoal * posGoal * minuteFactor, 0, .82) : 0;
+  const assistChance = played ? clamp(aShare * (.7 + p.attributes.passing*.006 + p.form*.002) * ovrAssist * posAssist * minuteFactor, 0, .78) : 0;
 
   for (let i=0;i<gf;i++){
     const minute = ri(1,90);
@@ -2634,8 +2638,12 @@ function playNationalMatch(opponentName, opponentStrength, comp, dateStr){
     const gShare = GOAL_SHARE[p.position] || .1;
     const aShare = ASSIST_SHARE[p.position] || .1;
     const minuteFactor = clamp(minutes/90, .12, 1);
-    const pGoal = clamp(gShare * (.7 + p.attributes.shooting*.006 + p.form*.002) * minuteFactor, 0, .75);
-    const pAssist = clamp(aShare * (.7 + p.attributes.passing*.006 + p.form*.002) * minuteFactor, 0, .7);
+    const ovrGoal = clamp(.45 + p.overall/70, .6, 1.8);
+    const ovrAssist = clamp(.5 + p.overall/80, .65, 1.7);
+    const posGoal = p.position === 'ST' ? 1.1 : p.position === 'CAM' ? 1.03 : 1;
+    const posAssist = ['CAM','CM','LW','RW','LB','RB'].includes(p.position) ? 1.08 : 1;
+    const pGoal = clamp(gShare * (.7 + p.attributes.shooting*.006 + p.form*.002) * ovrGoal * posGoal * minuteFactor, 0, .8);
+    const pAssist = clamp(aShare * (.7 + p.attributes.passing*.006 + p.form*.002) * ovrAssist * posAssist * minuteFactor, 0, .74);
     for (let i=0;i<gf;i++){
       if (Math.random() < pGoal){ goals++; goalMinutes.push(ri(1,90)); }
       else if (Math.random() < pAssist){ assists++; assistMinutes.push(ri(1,90)); }
@@ -3078,10 +3086,10 @@ function endSeason(){
 
   let national = null;
   const year = S.season.year;
-  if (year >= 2016 && year % 4 === 0){
+  if (year >= 2008 && year % 4 === 0){
     const nt = prepareNationalTournament('euro', year);
     if (nt) national = S.season.tournament;
-  } else if (year >= 2018 && year % 4 === 2){
+  } else if (year >= 2010 && year % 4 === 2){
     const nt = prepareNationalTournament('wc', year);
     if (nt) national = S.season.tournament;
   }

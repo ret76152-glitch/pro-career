@@ -1619,3 +1619,12 @@ h1,h2,h3,h4,.panel-head h3,.page-head h2,.hero-name,.club-hero-info h1,.retire-h
   .nav{grid-template-columns:repeat(4,minmax(0,1fr))!important}
   .main{padding-bottom:190px!important}
 }
+.nat-list{display:flex;flex-direction:column;gap:2px}
+.nat-row{display:grid;grid-template-columns:38px minmax(0,1.25fr) minmax(0,1fr) 44px;gap:8px;align-items:center;padding:7px 8px;border-radius:6px;border-bottom:1px solid rgba(255,255,255,.04);font-size:10px}
+.nat-row.me{background:rgba(201,247,90,.06);color:#f3ffd9}
+.nat-pos{font-size:8px;font-weight:800;color:var(--sky);letter-spacing:.06em}
+.nat-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700}
+.nat-name b{font-size:7px;color:var(--lime);margin-left:4px;text-transform:uppercase}
+.nat-club{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);text-align:right;font-size:9px}
+.nat-ovr{text-align:right;color:var(--lime);font-size:11px}
+@media(max-width:640px){.nat-row{grid-template-columns:32px minmax(0,1.3fr) minmax(0,.9fr) 34px;gap:5px;font-size:9px}.nat-club{font-size:8px}}

@@ -337,10 +337,11 @@ function enterGame(){
    CORE RENDER
    ============================================================ */
 function viewTitle(){
-  return {hub:'Главная', club:'Клуб', matches:'Матчи', training:'Тренировки', transfers:'Трансферы', national:'Сборная', music:'Музыка', social:'Соцсети', life:'Жизнь', career:'Карьера'}[view] || 'PRO CAREER';
+  return {hub:'Обзор', club:'Клуб', matches:'Матчи', europe:'Еврокубки', training:'Тренировки', transfers:'Трансферы', national:'Сборная', music:'Музыка', social:'Соцсети', life:'Жизнь', career:'Карьера'}[view] || 'PRO CAREER';
 }
 function go(v){
   view = v;
+  if (v === 'europe') uiState.matchTab = 'ucl';
   render();
   window.scrollTo({top:0, behavior:'smooth'});
 }
@@ -353,6 +354,7 @@ function render(){
   const host = $('#view');
   if (view === 'club') renderClub(host);
   else if (view === 'matches') renderMatches(host);
+  else if (view === 'europe') renderMatches(host);
   else if (view === 'training') renderTraining(host);
   else if (view === 'transfers') renderTransfers(host);
   else if (view === 'national') renderNational(host);
@@ -1578,6 +1580,7 @@ function renderNational(host){
         <div><b>${p.national.assists||0}</b><span>ассистов</span></div>
       </div>
     </section>
+    ${nationalSquadPanel(p)}
     <div class="two-col">
       <section class="panel">
         <div class="panel-head"><h3>Статус в сборной</h3><span class="muted">${called?'в обойме':'пока без вызова'}</span></div>
@@ -1610,11 +1613,27 @@ function renderNational(host){
       </section>
     </div>`;
 }
+function nationalSquadPanel(p){
+  if (typeof buildNationalSquad !== 'function') return '';
+  const squad = buildNationalSquad(p.country, S.season ? S.season.year : 2026);
+  if (!squad.length) return '';
+  const me = playerFullName(p);
+  const rows = squad.map(x => `<div class="nat-row ${x.name===me?'me':''}">
+    <span class="nat-pos">${esc(x.pos)}</span>
+    <span class="nat-name">${esc(x.name)}${x.name===me?'<b>ты</b>':''}</span>
+    <span class="nat-club">${esc(x.clubName || '—')}</span>
+    <b class="nat-ovr">${x.overall}</b>
+  </div>`).join('');
+  return `<section class="panel" style="margin-top:16px">
+    <div class="panel-head"><h3>Состав сборной ${esc(p.country)}</h3><span class="muted">${squad.length} игроков · сезон ${seasonLabel(S.season.year)}</span></div>
+    <div class="nat-list">${rows}</div>
+  </section>`;
+}
 function nextTournament(kind){
   let y = S.season.year;
   for (let i=0;i<8;i++){
-    if (kind==='euro' && y>=2016 && y%4===0) return y;
-    if (kind==='wc' && y>=2018 && y%4===2) return y;
+    if (kind==='euro' && y>=2008 && y%4===0) return y;
+    if (kind==='wc' && y>=2010 && y%4===2) return y;
     y++;
   }
   return '—';

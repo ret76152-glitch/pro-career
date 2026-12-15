@@ -610,8 +610,64 @@ function squadEntryForYear(entry, offset){
   return {
     name: entry[0], pos: entry[1],
     overall: clamp(Math.round(overall), 52, 97),
-    age, country: entry[4]
+    age, country: entry[4], nativeAge: entry[3]
   };
+}
+/* Исторические составы 2007/08: реальные звёзды + добивка до заявки. */
+function historicalSquadForClub(club, year){
+  if (!window.HISTORICAL_STARS || year < 2007 || year > 2015) return null;
+  const offset = year - 2007;
+  const moves = window.HISTORICAL_MOVES || [];
+  const used = new Set();
+  const squad = [];
+  Object.keys(window.HISTORICAL_STARS).forEach(baseClub => {
+    window.HISTORICAL_STARS[baseClub].forEach(p => {
+      let currentClub = baseClub;
+      moves.forEach(m => {
+        if (m.year <= year && m.player === p[0] && (!m.from || m.from === currentClub)) currentClub = m.to;
+      });
+      if (currentClub !== club.name) return;
+      const age = p[3] + offset;
+      if (age < 16 || age > 38) return;
+      let ov = p[2];
+      if (offset > 0){
+        if (age <= 23) ov += offset * .85;
+        else if (age >= 31) ov -= offset * .7;
+        else ov += offset * .15;
+      }
+      const entry = {
+        name: p[0], pos: p[1],
+        overall: clamp(Math.round(ov), 52, 97),
+        age, country: p[4], nativeAge:p[3], historical:true
+      };
+      if (!used.has(entry.name)){ used.add(entry.name); squad.push(entry); }
+    });
+  });
+  if (!squad.length) return null;
+  const required = {};
+  SQUAD_TEMPLATE.forEach(pos => required[pos] = (required[pos] || 0) + 1);
+  const counts = {};
+  squad.forEach(p => counts[p.pos] = (counts[p.pos] || 0) + 1);
+  let fillIndex = 0;
+  SQUAD_TEMPLATE.forEach(pos => {
+    let need = (required[pos] || 0) - (counts[pos] || 0);
+    while (need-- > 0 && squad.length < 23){
+      const h = hashStr(club.id + ':' + year + ':hist:' + pos + ':' + fillIndex);
+      const name = uniqueSquadName(club.id + ':' + year + ':hist', fillIndex, used);
+      let ov = club.prestige - 5 + (h % 7) - 3;
+      if (pos === 'GK') ov -= 2;
+      if (['ST','LW','RW','CAM'].includes(pos)) ov += 2;
+      squad.push({
+        name, pos,
+        overall: clamp(Math.round(ov), 50, 92),
+        age: 18 + (h % 15),
+        country: club.country || GENERIC_COUNTRIES[h % GENERIC_COUNTRIES.length],
+        generated:true
+      });
+      fillIndex++;
+    }
+  });
+  return squad.slice(0, 23);
 }
 /* Собирает составы всей лиги на сезон и применяет детерминированные трансферы.
    Один и тот же сезон всегда даёт одни и те же переходы — можно перезагружать игру. */
@@ -622,15 +678,27 @@ function buildLeagueSquads(leagueId, year){
   if (!league) return {};
   const offset = year - 2026;
   const map = {};
+  const historicalClubs = new Set();
   league.clubIds.forEach(id => {
     const club = CLUB_BY_ID[id];
     const raw = club && window.REAL_SQUADS_FULL ? window.REAL_SQUADS_FULL[club.name] : null;
     if (!raw || raw.length < 18) return;
-    map[id] = raw.map(p => squadEntryForYear(p, offset));
+    const historical = historicalSquadForClub(club, year);
+    if (historical && historical.length >= 18){
+      map[id] = historical;
+      historicalClubs.add(id);
+      return;
+    }
+    let arr = raw.map(p => squadEntryForYear(p, offset));
+    if (year <= 2015){
+      arr = arr.filter((p, i) => raw[i][3] + offset >= 16 && raw[i][3] + offset <= 38);
+    }
+    map[id] = arr;
   });
   const ids = Object.keys(map);
   const transfers = [];
-  if (ids.length >= 4){
+  const historicalMode = year <= 2008;
+  if (ids.length >= 4 && !historicalMode){
     const rnd = mulberry32(hashStr(key));
     const pick = arr => arr[Math.floor(rnd() * arr.length)];
     const moved = new Set();
@@ -641,10 +709,11 @@ function buildLeagueSquads(leagueId, year){
       let b = pick(ids);
       if (b === a) b = pick(ids.filter(x => x !== a));
       if (!b || a === b) continue;
+      if (historicalClubs.has(a) || historicalClubs.has(b)) continue;
       const sa = map[a], sb = map[b];
-      if (!sa || !sb) continue;
+      if (!sa || !sb || !sa.length || !sb.length) continue;
       const ia = Math.floor(rnd() * sa.length);
-      if (moved.has(sa[ia].name)) continue;
+      if (!sa[ia] || moved.has(sa[ia].name)) continue;
       let ib = sb.findIndex(p => p.pos === sa[ia].pos && !moved.has(p.name));
       if (ib < 0) ib = sb.findIndex(p => !moved.has(p.name));
       if (ib < 0) continue;
@@ -662,6 +731,16 @@ function buildLeagueSquads(leagueId, year){
 }
 function logSeasonTransfers(year){
   if (typeof S === 'undefined' || !S || !S.season || !S.season.leagueId) return;
+  const label = year + '/' + String(year + 1).slice(2);
+  const historical = window.HISTORICAL_TRANSFERS && window.HISTORICAL_TRANSFERS[year];
+  if (historical && historical.length){
+    S.season.worldTransfers = historical.map(t => ({
+      player:t.player, pos:'трансфер', from:t.from, to:t.to,
+      fee:t.fee, leagueName:label
+    }));
+    historical.forEach(t => addNews(`${label}: ${t.player} — ${t.from} → ${t.to} (${t.fee}).`, 'info'));
+    return;
+  }
   const all = [];
   LEAGUES.forEach(l => {
     buildLeagueSquads(l.id, year);
@@ -725,10 +804,58 @@ function getSquad(club){
       name, pos,
       overall: clamp(Math.round(ov), 50, 94),
       age: 18 + (h % 17),
-      country
+      country,
+      generated:true
     });
   });
   SQUAD_CACHE[cacheKey] = squad;
+  return squad;
+}
+
+/* Реальная заявка сборной: лучшие игроки страны из клубных составов сезона. */
+const NATIONAL_SQUAD_CACHE = {};
+function buildNationalSquad(country, year){
+  const y = year || (typeof S !== 'undefined' && S && S.season ? S.season.year : 2026);
+  const key = country + ':' + y;
+  if (NATIONAL_SQUAD_CACHE[key]) return NATIONAL_SQUAD_CACHE[key];
+  let fixed = null;
+  if (y <= 2012 && window.NATIONAL_SQUADS_2007) fixed = window.NATIONAL_SQUADS_2007[country];
+  else if (y >= 2023 && window.NATIONAL_SQUADS_2026) fixed = window.NATIONAL_SQUADS_2026[country];
+  if (fixed && fixed.length){
+    const squad = fixed.map(p => ({
+      name:p[0], pos:p[1], clubName:p[2], overall:p[3], country
+    }));
+    if (typeof S !== 'undefined' && S && S.player && S.player.country === country && S.player.national && S.player.national.caps > 0){
+      const me = `${S.player.firstName} ${S.player.lastName}`;
+      if (!squad.some(p => p.name === me)){
+        squad.push({name:me, pos:S.player.position, clubName:currentClub() ? currentClub().name : '—', overall:S.player.overall, country});
+      }
+    }
+    NATIONAL_SQUAD_CACHE[key] = squad;
+    return squad;
+  }
+  const all = [];
+  LEAGUES.forEach(league => {
+    league.clubIds.forEach(id => {
+      const club = CLUB_BY_ID[id];
+      if (!club) return;
+      getSquad(club).forEach(p => {
+        if (p.country === country) all.push({...p, clubName:club.name, clubId:club.id});
+      });
+    });
+  });
+  const seen = new Set();
+  const squad = all
+    .filter(p => {
+      if (p.generated) return false;
+      if (y <= 2015 && !p.historical && p.nativeAge != null && p.nativeAge + (y - 2026) < 16) return false;
+      if (seen.has(p.name)) return false;
+      seen.add(p.name);
+      return true;
+    })
+    .sort((a,b) => b.overall - a.overall || a.name.localeCompare(b.name))
+    .slice(0, 23);
+  NATIONAL_SQUAD_CACHE[key] = squad;
   return squad;
 }
 
