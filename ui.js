@@ -480,7 +480,7 @@ function uclOpponentForPlayer(){
   if (!opponent) return null;
   return {
     opponent, home,
-    date: matchDayLabel('ucl'), leg: U.leg, stage: U.stage
+    date: matchDayText('ucl'), leg: U.leg, stage: U.stage
   };
 }
 function nextMatchInfo(){
@@ -497,14 +497,14 @@ function nextMatchInfo(){
       tour: true,
       destination: tour.region,
       city: tour.city,
-      date: dateLabel(S.season.dateISO),
+      date: matchDayText('friendly'),
       week: tm.week,
       calendar: cal0
     };
   }
   if (cal0 && cal0.type === 'cwc' && S.season.cwc && !S.season.cwc.winner){
     const opp = tournamentPairForPlayer(S.season.cwc);
-    if (opp) return {opponent:opp, home:true, comp:'cwc', cwc:true, date:dateLabel(S.season.dateISO), calendar:cal0};
+    if (opp) return {opponent:opp, home:true, comp:'cwc', cwc:true, date:matchDayText('cwc'), calendar:cal0};
   }
   if (cal0 && cal0.type === 'intercontinental' && S.season.ucl && S.season.ucl.winner === S.player.clubId){
     let id = S.season.intercontinentalOpponent;
@@ -515,7 +515,7 @@ function nextMatchInfo(){
       saveGame();
     }
     const opp = CLUB_BY_ID[id];
-    if (opp) return {opponent:opp, home:true, comp:'intercontinental', inter:true, date:dateLabel(S.season.dateISO), calendar:cal0};
+    if (opp) return {opponent:opp, home:true, comp:'intercontinental', inter:true, date:matchDayText('intercontinental'), calendar:cal0};
   }
   const L = S.season.league;
   if (!L) return null;
@@ -528,7 +528,7 @@ function nextMatchInfo(){
     opponent: CLUB_BY_ID[home ? tie[1] : tie[0]],
     home,
     round: L.round + 1,
-    date: matchDayLabel('league'),
+    date: matchDayText('league'),
     ucl: uclOpponentForPlayer(),
     calendar: S.season.calendar[S.season.weekIndex]
   };
@@ -1107,7 +1107,8 @@ function fixtureDate(roundNo){
   if (!S.season) return '';
   const idx = S.season.calendar.findIndex(c => c.type === 'league' && c.round === roundNo);
   if (idx < 0) return '';
-  return shortDate(addDaysISO(`${S.season.year}-07-01`, idx*7));
+  const base = S.season.startISO || weekStartISO(`${S.season.year}-07-01`);
+  return shortDate(addDaysISO(base, idx*7));
 }
 function renderMatches(host){
   const tabs = [['fixtures','Календарь'],['table','Таблица'],['leaders','Лидеры'],['news','Новости'],['cup','Кубок'],['ucl','Лига чемпионов']];
@@ -1346,7 +1347,8 @@ function matchesTour(){
   const rows = tour.matches.map((m, i) => {
     const opp = CLUB_BY_ID[m.opponentId];
     const r = m.result;
-    const date = m.date ? dateLabel(m.date) : shortDate(addDaysISO(`${S.season.year}-07-01`, m.week*7));
+    const seasonBase = S.season.startISO || weekStartISO(`${S.season.year}-07-01`);
+    const date = m.date ? dateLabel(m.date) : shortDate(addDaysISO(seasonBase, m.week*7));
     const isNext = !r && m.week === S.season.weekIndex;
     return `<div class="fixture ${isNext?'upcoming':''}">
       <div class="fixture-date">${date}<br>Матч ${m.week}</div>
@@ -1642,7 +1644,7 @@ function renderNational(host){
         </div>
         <div class="summary-row" style="margin-top:10px"><span>Интерес сборной</span><b>${Math.round(nationalSelectionChance()*100)}%</b></div>
         <div class="panel-head" style="margin-top:16px"><h3>Ближайшие сборы</h3></div>
-        ${upcoming.length ? upcoming.map(x=>`<div class="tournament-card"><span class="tr-icon">✈️</span><div><b>Товарищеский / отборочный матч</b><span>${shortDate(addDaysISO(`${S.season.year}-07-01`, x.i*7))} · неделя ${x.i+1}</span></div></div>`).join('') : '<div class="empty-small">В этом сезоне больше нет международных пауз.</div>'}
+        ${upcoming.length ? upcoming.map(x=>`<div class="tournament-card"><span class="tr-icon">✈️</span><div><b>Товарищеский / отборочный матч</b><span>${shortDate(addDaysISO(S.season.startISO || weekStartISO(`${S.season.year}-07-01`), x.i*7))} · неделя ${x.i+1}</span></div></div>`).join('') : '<div class="empty-small">В этом сезоне больше нет международных пауз.</div>'}
       </section>
       <section class="panel">
         <div class="panel-head"><h3>Турниры</h3></div>
@@ -2658,7 +2660,7 @@ function showWeeklySummary(summary, seasonSummary){
     </div>
     ${S.season.mediaEvent ? mediaEventHTML(S.season.mediaEvent) : ''}
     ${(summary.events||[]).length?`<div class="event-list">${summary.events.map(e=>`<div class="event-item ${e.kind}"><span>${esc(e.text)}</span></div>`).join('')}</div>`:''}
-    ${window._weeklyDetails.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${window._weeklyDetails.map((d,i)=>`<button class="btn small ghost" onclick="openWeeklyMatch(${i})">▶ ${compLabel(d.comp)} · ${esc(d.playerSide==='home'?d.awayName:d.homeName)}</button>`).join('')}</div>`:''}
+    ${window._weeklyDetails.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${window._weeklyDetails.map((d,i)=>`<button class="btn small ghost" onclick="openWeeklyMatch(${i})">▶ ${compLabel(d.comp)} · ${esc(shortDate(d.date))} · ${esc(d.playerSide==='home'?d.awayName:d.homeName)}</button>`).join('')}</div>`:''}
     <button class="btn wide" onclick="weeklyContinue()">Продолжить</button>`);
 }
 function weeklyContinue(){

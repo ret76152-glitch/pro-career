@@ -520,7 +520,7 @@ function calcOverall(attrs, position){
     sum += (attrs[k] || 0) * w[k];
     total += w[k];
   }
-  return Math.round(sum / (total || 1));
+  return clamp(Math.round(sum / (total || 1)), 1, 99);
 }
 function calcValue(overall, potential, age, reputation, clubPrestige, leagueWage){
   let ageFactor = 1;

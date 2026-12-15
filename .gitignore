@@ -1,0 +1,7 @@
+# Build artifacts and local files — not needed on GitHub Pages
+*.apk
+*.apk.idsig
+*.zip
+serve*.log
+serve*.ps1
+_*

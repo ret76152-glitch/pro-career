@@ -87,19 +87,19 @@ function generateAttributes(position){
 function createPlayer(input){
   const attrs = generateAttributes(input.position);
   let overall = calcOverall(attrs, input.position);
-  // Стартовый рейтинг нового игрока — 75 OVR
   const weights = POSITION_WEIGHTS[input.position] || POSITION_WEIGHTS.CM;
   const weighted = ATTRS
     .filter(a => (weights[a.id] || 0) > 0 && (!a.gkOnly || input.position === 'GK'))
     .sort((a,b) => (weights[b.id] || 0) - (weights[a.id] || 0));
   let guard = 0;
-  while (overall < 75 && guard++ < 240 && weighted.length){
+  // Новый игрок стартует с 85 OVR; потолок карьеры — 99.
+  while (overall < 85 && guard++ < 800 && weighted.length){
     const a = weighted[guard % weighted.length];
-    if ((attrs[a.id] || 0) < 88) attrs[a.id] = Math.min(88, (attrs[a.id] || 0) + 1);
+    if ((attrs[a.id] || 0) < 93) attrs[a.id] = Math.min(93, (attrs[a.id] || 0) + 1);
     overall = calcOverall(attrs, input.position);
   }
   overall = calcOverall(attrs, input.position);
-  const potential = clamp(Math.round(82 + rnd(0,14)), 82, 96);
+  const potential = clamp(Math.round(95 + rnd(0,5)), 92, 99);
   const p = {
     firstName: input.firstName,
     lastName: input.lastName,
@@ -266,10 +266,12 @@ function initSeason(year){
   if (!club) return;
   p.stats.season = newStats();
   p.matches = p.matches || [];
+  const seasonStart = weekStartISO(`${year}-07-01`);
   S.season = {
     year,
     weekIndex: 0,
-    dateISO: `${year}-07-01`,
+    dateISO: seasonStart,
+    startISO: seasonStart,
     phase: 'season',
     leagueId: club.leagueId,
     league: initLeague(club.leagueId),
@@ -654,20 +656,34 @@ function addDaysISO(iso, days){
   d.setDate(d.getDate() + days);
   return d.toISOString().slice(0,10);
 }
+/* Неделя в игре начинается в субботу: тур — в субботу,
+   Кубок — во вторник, еврокубки — в среду/четверг. */
+function weekStartISO(iso){
+  const d = dateFromISO(iso);
+  const dow = d.getDay();               // 0 — воскресенье, 6 — суббота
+  const back = (dow + 1) % 7;           // сколько дней назад до субботы
+  d.setDate(d.getDate() - back);
+  return d.toISOString().slice(0,10);
+}
 function dateLabel(iso){
   if (!iso) return '';
+  if (!/^\d{4}-\d{2}-\d{2}/.test(iso)) return String(iso);
   const d = dateFromISO(iso);
-  return d.toLocaleDateString('ru-RU', {day:'numeric', month:'long', year:'numeric'});
+  return d.toLocaleDateString('ru-RU', {weekday:'short', day:'numeric', month:'long', year:'numeric'});
 }
 function shortDate(iso){
   if (!iso) return '';
+  if (!/^\d{4}-\d{2}-\d{2}/.test(iso)){
+    // уже готовая подпись вида «сб, 5 июля 2007 г.» — убираем год
+    return String(iso).replace(/\s*\d{4}\s*(г\.)?\s*$/, '').trim();
+  }
   const d = dateFromISO(iso);
-  return d.toLocaleDateString('ru-RU', {day:'numeric', month:'short'});
+  return d.toLocaleDateString('ru-RU', {weekday:'short', day:'numeric', month:'short'});
 }
 /* Матчи разных турниров идут в разные дни одной недели:
    тур — в начале недели, Кубок — на день позже, еврокубки — в середине. */
 const MATCH_DAY_OFFSET = {
-  league:0, cup:1, ucl:3, uel:3, uecl:3, cwc:0,
+  league:0, cup:3, ucl:4, uel:5, uecl:5, cwc:0,
   national:0, friendly:0, intercontinental:0, uclFinal:0
 };
 function matchDayISO(kind){
@@ -676,7 +692,11 @@ function matchDayISO(kind){
   return addDaysISO(S.season.dateISO, off == null ? 0 : off);
 }
 function matchDayLabel(kind){ return dateLabel(matchDayISO(kind)); }
-function matchDayText(kind){ return shortDate(matchDayISO(kind)); }
+function matchDayText(kind){
+  const iso = matchDayISO(kind);
+  if (!iso) return '';
+  return dateFromISO(iso).toLocaleDateString('ru-RU', {weekday:'short', day:'numeric', month:'short'});
+}
 function isTransferWindow(){
   if (!S || !S.season) return false;
   if (S.season.phase === 'offseason') return true;
@@ -1147,6 +1167,13 @@ function normalizeState(){
   S.player.retired = !!S.player.retired;
   ensureTrainingPlan(S.player);
 
+  // старые сохранения: переводим текущую неделю на субботнюю сетку
+  if (S.season && S.season.dateISO && !S.season.startISO){
+    const week = Math.max(0, S.season.weekIndex || 0);
+    const base = addDaysISO(S.season.dateISO, -week * 7);
+    S.season.startISO = weekStartISO(base);
+    S.season.dateISO = addDaysISO(S.season.startISO, week * 7);
+  }
   const oldUcl = S.season && S.season.ucl && Array.isArray(S.season.ucl.groups);
   let oldLeague = false;
   if (S.season && S.season.league && S.season.league.fixtures){
@@ -1163,7 +1190,8 @@ function normalizeState(){
     S.season.calendar = buildCalendar();
     if (S.season.phase !== 'offseason'){
       S.season.weekIndex = 0;
-      S.season.dateISO = `${year}-07-01`;
+      S.season.startISO = weekStartISO(`${year}-07-01`);
+      S.season.dateISO = S.season.startISO;
       S.season.phase = 'season';
       S.season.summary = null;
       S.season.finished = false;
@@ -2055,7 +2083,7 @@ function simulateReserveMatch(){
 function selectionChance(comp, opponent){
   const p = S.player, club = currentClub();
   if (!club) return 0;
-  let x = (p.overall - (club.prestige - 8) + p.trust*.08 + p.form*.06 - 4) / 6;
+  let x = (p.overall - (club.prestige - 10) + p.trust*.06 + p.form*.05 - 1) / 5;
   let c = 1 / (1 + Math.exp(-x));
   if (comp === 'cup') c += .12;
   if (comp === 'ucl') c -= .06;
@@ -2063,9 +2091,10 @@ function selectionChance(comp, opponent){
   if (opponent && opponent.prestige < club.prestige - 12) c += .06;
   if (p.fatigue > 75) c -= .15;
   if (p.squadStatus === 'star') c += .15;
-  if (p.squadStatus === 'academy') c -= .12;
-  if (p.age <= 18) c -= .05;
-  return clamp(c, .02, .95);
+  if (p.squadStatus === 'academy' && p.overall < 80) c -= .12;
+  if (p.overall >= 88) c += .05;
+  if (p.age <= 18) c -= .03;
+  return clamp(c, .02, .97);
 }
 function addStats(stats, m, comp){
   stats.apps += m.apps || 0;
@@ -2114,21 +2143,23 @@ function playMatch(comp, opponent, home, dateStr){
       reserve = simulateReserveMatch();
     }
   }
-  const boost = played ? (p.overall - club.prestige) * .12 + (p.captain ? 1.2 : 0) : 0;
+  // Прайм игрока реально усиливает команду: 85 OVR даёт около +5, 99 — около +8.
+  const boost = played ? playerPrimeFactor() * 8 + (p.overall - club.prestige) * .06 + (p.captain ? 1.2 : 0) : 0;
   // Дома играть заметно проще, на выезде — тяжелее. Но исход не гарантирован:
   // пуассоновские голы оставляют шанс и на домашнее поражение, и на выездную победу.
   const HOME_ADV = 6.5;
   const formWeight = comp === 'ucl' ? .30 : comp === 'cup' ? .12 : (comp === 'uel' || comp === 'uecl') ? .18 : .16;
   const myForm = formOf(club.id), oppForm = formOf(opponent.id);
-  const teamS = club.prestige + boost + (home ? HOME_ADV : 0) + (p.form - 60) * .02 + (myForm.index - 50) * formWeight;
-  const oppS = opponent.prestige + (home ? 0 : HOME_ADV) + (oppForm.index - 50) * formWeight;
+  const teamS = club.prestige + boost + (home ? HOME_ADV : 0) + (p.form - 60) * .02 + (myForm.index - 50) * formWeight + rnd(-3.2, 3.2);
+  const oppS = opponent.prestige + (home ? 0 : HOME_ADV) + (oppForm.index - 50) * formWeight + rnd(-3.2, 3.2);
   const diff = teamS - oppS;
-  let gfL = clamp(1.22 + diff/14, .14, 4.4);
-  let gaL = clamp(1.22 - diff/14, .14, 4.4);
-  if (home){ gfL *= 1.12; gaL *= .88; }
-  else { gfL *= .88; gaL *= 1.12; }
-  const gf = poisson(gfL);
-  const ga = poisson(gaL);
+  let gfL = clamp(2.65 + diff/20, .45, 4.9);
+  let gaL = clamp(2.65 - diff/20, .45, 4.9);
+  if (home){ gfL *= 1.10; gaL *= .90; }
+  else { gfL *= .90; gaL *= 1.10; }
+  const capped = capMatchGoals(poisson(gfL), poisson(gaL));
+  const gf = capped.gf;
+  const ga = capped.ga;
 
   const playerSide = home ? 'home' : 'away';
   const oppSide = home ? 'away' : 'home';
@@ -2426,23 +2457,46 @@ function shootoutWeight(club){
   if (!club) return 40;
   return Math.max(8, 40 + (club.prestige - 70) * 1.1 + (formOf(club.id).index - 50) * 1.6);
 }
+/* Счёт в матче: средний тотал около 5 мячей, ни одна команда
+   не забивает больше шести, а суммарно — больше девяти. */
+function capMatchGoals(gf, ga){
+  gf = clamp(Math.round(gf), 0, 6);
+  ga = clamp(Math.round(ga), 0, 6);
+  while (gf + ga > 9){
+    if (gf >= ga && gf > 0) gf--;
+    else if (ga > 0) ga--;
+    else break;
+  }
+  return {gf, ga};
+}
+/* Насколько игрок в прайме усиливает свою команду. */
+function playerPrimeFactor(){
+  const p = S && S.player;
+  if (!p) return 0;
+  const ageF = p.age <= 20 ? .85 : p.age <= 23 ? .95 : p.age <= 30 ? 1 : p.age <= 33 ? .9 : .75;
+  const ovrF = clamp((p.overall - 65) / 20, 0, 1.8);
+  return ovrF * ageF;
+}
 function simulateAbstract(a, b, homeA, formWeight){
   const fw = formWeight == null ? .16 : formWeight;
-  const sa = a.prestige + (formOf(a.id).index - 50) * fw;
-  const sb = b.prestige + (formOf(b.id).index - 50) * fw;
+  // «День матча»: даже топ-клуб может поймать плохой день и потерять очки с середняком.
+  const sa = a.prestige + (formOf(a.id).index - 50) * fw + rnd(-3.6, 3.6);
+  const sb = b.prestige + (formOf(b.id).index - 50) * fw + rnd(-3.6, 3.6);
   const diff = sa + (homeA ? 6.5 : 0) - sb;
-  let gfL = clamp(1.22 + diff/14, .14, 4.4);
-  let gaL = clamp(1.22 - diff/14, .14, 4.4);
-  if (homeA){ gfL *= 1.12; gaL *= .88; }
-  else { gfL *= .88; gaL *= 1.12; }
-  return { gf: poisson(gfL), ga: poisson(gaL) };
+  let gfL = clamp(2.65 + diff/20, .45, 4.9);
+  let gaL = clamp(2.65 - diff/20, .45, 4.9);
+  if (homeA){ gfL *= 1.10; gaL *= .90; }
+  else { gfL *= .90; gaL *= 1.10; }
+  const res = capMatchGoals(poisson(gfL), poisson(gaL));
+  return res;
 }
 function simulateAbstractNat(a, b){
-  const diff = a - b;
-  return {
-    gf: poisson(clamp(1.2 + diff/20, .1, 4)),
-    ga: poisson(clamp(1.2 - diff/20, .1, 4))
-  };
+  const diff = a - b + rnd(-3, 3);
+  const res = capMatchGoals(
+    poisson(clamp(2.45 + diff/22, .4, 4.7)),
+    poisson(clamp(2.45 - diff/22, .4, 4.7))
+  );
+  return {gf:res.gf, ga:res.ga};
 }
 function simulateLeagueRound(){
   const L = S.season.league;
@@ -2789,17 +2843,23 @@ function simulateUCLWeek(stage){
 function nationalSelectionChance(){
   const p = S.player;
   const strength = nationOf(p.country);
-  const x = (p.overall - (strength - 6) + p.reputation*.05) / 4;
-  return clamp(1/(1+Math.exp(-x)), .02, .95);
+  const x = (p.overall - (strength - 8) + p.reputation*.06) / 4;
+  return clamp(1/(1+Math.exp(-x)), .02, .98);
 }
 function playNationalMatch(opponentName, opponentStrength, comp, dateStr){
   const p = S.player;
   const strength = nationOf(p.country);
   const available = !p.injury && p.suspension <= 0;
   const called = available && (p.overall >= strength - 14 || (p.reputation >= 30 && p.overall >= strength - 17));
-  const diff = strength + (p.overall - strength)*.1 + 2 - opponentStrength;
-  const gf = poisson(clamp(1.2 + diff/20, .1, 4));
-  const ga = poisson(clamp(1.2 - diff/20, .1, 4));
+  // Звезда сборной в прайме тащит команду: 85 OVR — примерно +5 к силе.
+  const star = called ? playerPrimeFactor() * 8 : 0;
+  const diff = strength + star + 2 - opponentStrength + rnd(-3, 3);
+  const capped = capMatchGoals(
+    poisson(clamp(2.5 + diff/22, .4, 4.8)),
+    poisson(clamp(2.5 - diff/22, .4, 4.8))
+  );
+  const gf = capped.gf;
+  const ga = capped.ga;
   let played = false, started = false, minutes = 0, goals = 0, assists = 0, rating = null;
   const goalMinutes = [], assistMinutes = [];
   if (called && Math.random() < nationalSelectionChance()){
@@ -3752,7 +3812,8 @@ function startNewSeason(mode){
   if (mode === 'league'){
     const firstLeague = S.season.calendar.findIndex(c => c.type === 'league');
     S.season.weekIndex = firstLeague >= 0 ? firstLeague : 4;
-    S.season.dateISO = addDaysISO(`${S.season.year}-07-01`, S.season.weekIndex * 7);
+    S.season.startISO = S.season.startISO || weekStartISO(`${S.season.year}-07-01`);
+    S.season.dateISO = addDaysISO(S.season.startISO, S.season.weekIndex * 7);
     addNews('Сезон начат сразу с первого тура — предсезонка пропущена.', 'info');
   } else {
     addNews(`Стартовал сезон ${seasonLabel(S.season.year)} с предсезонной подготовки.`, 'good');
