@@ -365,28 +365,33 @@ function render(){
   else renderHub(host);
   if (typeof updateMusicMini === 'function') updateMusicMini();
 }
+function uclStageLabel(stage){
+  return {league:'ЛЧ · общий этап', playoff:'ЛЧ · плей-офф', r16:'ЛЧ · 1/8',
+    qf:'ЛЧ · 1/4', sf:'ЛЧ · 1/2', final:'ЛЧ · финал'}[stage] || 'ЛЧ';
+}
 function weekStatus(){
   if (!S.season) return '';
   if (S.season.phase === 'offseason') return 'Межсезонье';
   const cal = S.season.calendar[S.season.weekIndex];
   if (!cal) return 'Сезон завершён';
+  if (cal.type === 'league'){
+    const parts = [`Тур ${cal.round} · ${matchDayText('league')}`];
+    if (cal.cup) parts.push(`Кубок · ${matchDayText('cup')}`);
+    if (cal.ucl){
+      let label = uclStageLabel(cal.ucl);
+      if (cal.ucl !== 'league' && S.season.ucl) label += S.season.ucl.leg === 2 ? ' (ответный)' : ' (1-й матч)';
+      parts.push(`${label} · ${matchDayText('ucl')}`);
+    }
+    return parts.join(' · ');
+  }
+  if (cal.type === 'uclFinal'){
+    return `${matchDayText('uclFinal')} · Финал Лиги чемпионов`;
+  }
+  if (cal.type === 'intl') return `${matchDayText('national')} · Сборная`;
   let label = cal.type === 'preseason' ? 'Предсезонка'
-    : cal.type === 'intl' ? 'Сборная'
-    : cal.type === 'uclFinal' ? 'Финал ЛЧ'
     : cal.type === 'cwc' ? 'Клубный ЧМ'
     : cal.type === 'intercontinental' ? 'Межконтинентальный кубок'
     : 'Тур ' + cal.round;
-  if (cal.ucl){
-    const ucl = {league:'ЛЧ · общий этап', playoff:'ЛЧ · плей-офф', r16:'ЛЧ · 1/8', qf:'ЛЧ · 1/4', sf:'ЛЧ · 1/2'}[cal.ucl];
-    if (ucl){
-      let uclLabel = ucl;
-      if (cal.ucl !== 'league' && S.season.ucl){
-        uclLabel += S.season.ucl.leg === 2 ? ' · ответный' : ' · 1-й матч';
-      }
-      label += ' · ' + uclLabel;
-    }
-  }
-  if (cal.cup) label += ' · Кубок';
   return `${dateLabel(S.season.dateISO)} · ${label}`;
 }
 function renderTopbar(){
@@ -454,6 +459,30 @@ function renderPlayerHero(){
     </div>
   </section>`;
 }
+function uclOpponentForPlayer(){
+  const U = S.season && S.season.ucl;
+  if (!U || !U.playerClubId || U.winner) return null;
+  const pc = U.playerClubId;
+  let pairs = [];
+  if (U.stage === 'league'){
+    const fx = U.fixtures[U.round];
+    if (!fx) return null;
+    pairs = fx;
+  } else if (U.stage === 'final'){
+    pairs = U.koTeams && U.koTeams.length >= 2 ? [[U.koTeams[0], U.koTeams[1]]] : [];
+  } else {
+    pairs = uclPairsForStage(U.stage);
+  }
+  const tie = (pairs || []).find(([h,a]) => h === pc || a === pc);
+  if (!tie) return null;
+  const home = tie[0] === pc;
+  const opponent = CLUB_BY_ID[home ? tie[1] : tie[0]];
+  if (!opponent) return null;
+  return {
+    opponent, home,
+    date: matchDayLabel('ucl'), leg: U.leg, stage: U.stage
+  };
+}
 function nextMatchInfo(){
   if (!S.season || S.season.phase !== 'season') return null;
   const cal0 = S.season.calendar[S.season.weekIndex];
@@ -499,7 +528,8 @@ function nextMatchInfo(){
     opponent: CLUB_BY_ID[home ? tie[1] : tie[0]],
     home,
     round: L.round + 1,
-    date: dateLabel(S.season.dateISO),
+    date: matchDayLabel('league'),
+    ucl: uclOpponentForPlayer(),
     calendar: S.season.calendar[S.season.weekIndex]
   };
 }
@@ -540,7 +570,8 @@ function renderNextMatch(){
     <div>
       <div class="nm-kicker">Следующий матч · ${nm.home ? 'дома' : 'в гостях'}</div>
       <div class="nm-teams">${clubBadge(currentClub(), 28)} <span>${esc(currentClub().name)}</span><span class="nm-vs">vs</span>${clubBadge(nm.opponent, 28)} <span>${esc(nm.opponent.name)}</span></div>
-      <div class="nm-meta">${esc(nm.date)} · Лига, тур ${nm.round}${cal.cup ? ' · Кубок' : ''}${cal.ucl ? ' · Лига чемпионов' : ''} · ${nm.home ? '🏠 дома — играем при своих' : '✈️ в гостях — будет тяжело'}</div>
+      <div class="nm-meta">${esc(nm.date)} · Лига, тур ${nm.round}${cal.cup ? ' · Кубок ' + matchDayText('cup') : ''} · ${nm.home ? '🏠 дома — играем при своих' : '✈️ в гостях — будет тяжело'}</div>
+      ${nm.ucl ? `<div class="nm-meta nm-ucl"><b>Лига чемпионов</b> · ${esc(nm.ucl.date)} · ${esc(nm.ucl.opponent.name)} · ${nm.ucl.home ? 'дома' : 'в гостях'}${nm.ucl.stage !== 'league' ? (nm.ucl.leg === 2 ? ' · ответный матч' : ' · первый матч') : ''}</div>` : ''}
     </div>
     <div class="nm-actions">
       <span class="nm-tag">Тур ${nm.round}</span>
@@ -1248,6 +1279,12 @@ function openTournamentDetail(kind, idx){
   if (!d){ toast('Детали матча недоступны', 'bad'); return; }
   openMatchViewer(d);
 }
+function formPill(clubId){
+  const f = formOf(clubId);
+  if (!f || !f.games) return '<span class="form-pill neutral" title="Матчей ещё не было">—</span>';
+  const cls = f.index >= 62 ? 'hot' : f.index <= 38 ? 'cold' : 'mid';
+  return `<span class="form-pill ${cls}" title="Форма: ${f.text} · индекс ${f.index}">${f.text}</span>`;
+}
 function matchesUCL(){
   const U = S.season.ucl;
   if (!U || !U.table) return '<div class="empty-state">Лига чемпионов недоступна.</div>';
@@ -1258,12 +1295,15 @@ function matchesUCL(){
       : idx === 23 ? '<tr class="ucl-cut"><td colspan="9">24-е место — последняя путёвка в плей-офф</td></tr>' : '';
     return `<tr class="${r.clubId===S.player.clubId?'me':''} ${zone}">
       <td>${idx+1}</td>
-      <td><div class="lt-club">${clubBadge(r.club,16)}<span>${esc(r.club.name)}</span></div></td>
+      <td><div class="lt-club">${clubBadge(r.club,16)}<span>${esc(r.club.name)}</span>${formPill(r.clubId)}</div></td>
       <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td>
       <td class="pos">${r.gf}</td><td>${r.ga}</td>
       <td class="pts">${r.pts}</td>
     </tr>${cut}`;
   }).join('');
+  const inForm = (U.teams || []).map(id => ({id, f: formOf(id)}))
+    .filter(x => x.f.games)
+    .sort((a,b) => b.f.index - a.f.index).slice(0, 6);
   const stages = [['playoff','Плей-офф'],['r16','1/8 финала'],['qf','1/4 финала'],['sf','1/2 финала'],['final','Финал']];
   const ko = stages.map(([stage,label]) => {
     const list = (U.results || []).filter(r => r.stage === stage);
@@ -1272,7 +1312,8 @@ function matchesUCL(){
       const a = CLUB_BY_ID[r.a], b = CLUB_BY_ID[r.b];
       const me = r.a === S.player.clubId || r.b === S.player.clubId;
       const legs = r.leg1A != null ? `<span class="muted small" style="display:block">1-й: ${r.leg1A}:${r.leg1B} · ответный: ${r.leg2A}:${r.leg2B} (сумма)</span>` : '';
-      return `<div class="bracket-tie ${me?'me':''}"><b>${esc(a.name)}</b> ${r.scoreA} : ${r.scoreB} <b>${esc(b.name)}</b>${legs}<span class="muted small">проходит: ${esc(CLUB_BY_ID[r.winner].name)}</span></div>`;
+      const formLine = (r.formA || r.formB) ? `<span class="muted small" style="display:block">форма: ${esc(r.formA || '—')} — ${esc(r.formB || '—')}${r.penalties ? ' · по пенальти' : ''}</span>` : '';
+      return `<div class="bracket-tie ${me?'me':''}"><b>${esc(a.name)}</b> ${r.scoreA} : ${r.scoreB} <b>${esc(b.name)}</b>${legs}${formLine}<span class="muted small">проходит: ${esc(CLUB_BY_ID[r.winner].name)}</span></div>`;
     }).join('')}</div>`;
   }).join('');
   return `<section class="panel" style="margin-bottom:14px">
@@ -1286,7 +1327,17 @@ function matchesUCL(){
       <table class="league-table ucl-table"><thead><tr><th>#</th><th>Клуб</th><th>И</th><th>В</th><th>Н</th><th>П</th><th title="Забитые мячи">Заб.</th><th title="Пропущенные мячи">Проп.</th><th>О</th></tr></thead><tbody>${rows}</tbody></table>
     </div>
   </section>
-  ${ko ? `<section class="panel"><div class="panel-head"><h3>Плей-офф</h3><span class="muted">36 команд · новая схема</span></div><div class="bracket">${ko}</div></section>` : ''}`;
+  ${inForm.length ? `<section class="panel" style="margin-bottom:14px">
+    <div class="panel-head"><h3>Форма в ЛЧ</h3><span class="muted">кто на ходу прямо сейчас</span></div>
+    <div class="form-board">${inForm.map(x => {
+      const c = CLUB_BY_ID[x.id];
+      const f = x.f;
+      const cls = f.index >= 62 ? 'hot' : f.index <= 38 ? 'cold' : 'mid';
+      return `<div class="form-row"><span class="form-club">${clubBadge(c,20)}<b>${esc(c.name)}</b></span><span class="form-pill ${cls}">${f.text}</span><span class="form-index">${f.index}</span></div>`;
+    }).join('')}</div>
+    <div class="muted small" style="margin-top:8px">В плей-офф ЛЧ вес формы выше, чем в лиге: серия побед может перевесить статус клуба, а спад — выбить фаворита. При равенстве по сумме двух матчей судьбу решает серия пенальти с учётом формы.</div>
+  </section>` : ''}
+  ${ko ? `<section class="panel"><div class="panel-head"><h3>Плей-офф</h3><span class="muted">36 команд · форма решает</span></div><div class="bracket">${ko}</div></section>` : ''}`;
 }
 function matchesTour(){
   const tour = S.season.tour;
@@ -1382,7 +1433,7 @@ function renderTransfers(host){
     </section>
     <section class="panel" style="margin-bottom:16px">
       <div class="panel-head"><h3>Трансферы мира</h3><span class="muted">${(S.season.worldTransfers || []).length}</span></div>
-      ${(S.season.worldTransfers || []).length ? `<div class="news-list">${S.season.worldTransfers.map(t=>`<div class="news-item"><span class="news-dot"></span><div><b>${esc(t.player)}</b> · ${esc(t.pos)}<div class="news-time">${esc(t.from)} → ${esc(t.to)} · ${esc(t.leagueName || '')}</div></div></div>`).join('')}</div>` : '<div class="empty-small">Клубы пока не провели громких сделок.</div>'}
+      ${(S.season.worldTransfers || []).length ? `<div class="news-list">${S.season.worldTransfers.map(t=>`<div class="news-item"><span class="news-dot"></span><div><b>${esc(t.player)}</b> · ${esc(t.pos)}${t.fee ? ' · ' + esc(t.fee) : ''}<div class="news-time">${esc(t.from)} → ${esc(t.to)} · ${esc(t.leagueName || '')}</div></div></div>`).join('')}</div>` : '<div class="empty-small">Клубы пока не провели громких сделок.</div>'}
     </section>
     <div class="two-col">
       <section class="panel"><div class="panel-head"><h3>История переходов</h3><span class="muted">${S.transfers.length}</span></div>
@@ -2735,6 +2786,7 @@ function openMatchViewer(detail){
         <div class="mv-center"><div class="mv-score" id="mv-score">0 : 0</div><div class="mv-clock" id="mv-clock">0'</div></div>
         <div class="mv-team away ${detail.playerSide==='away'?'mine':''}">${clubBadge(awayFake,44)}<b>${esc(detail.awayName)}</b></div>
       </div>
+      ${detail.form ? `<div class="mv-form"><span>${esc(detail.homeName)}: <b>${esc(detail.form.home.text)}</b></span><span class="mv-form-label">форма</span><span>${esc(detail.awayName)}: <b>${esc(detail.form.away.text)}</b></span></div>` : ''}
       <div class="mv-progress"><i id="mv-progress"></i></div>
       <div class="mv-pitch-card">
         <div class="mv-pitch-head">

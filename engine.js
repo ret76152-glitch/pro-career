@@ -472,6 +472,10 @@ function simulateKnockoutRound(T, playerClubId){
   const pairs = [];
   for (let i=0;i<teams.length;i+=2) pairs.push([teams[i], teams[i+1] || null]);
   const winners = [], playerMatches = [];
+  resetFormCache();
+  const dayKind = T.comp === 'cwc' ? 'cwc' : T.comp === 'uecl' ? 'uecl' : 'uel';
+  const dateStr = matchDayLabel(dayKind);
+  const fw = T.comp === 'cwc' ? .22 : .25;
   pairs.forEach(([aId, bId]) => {
     if (!bId){ winners.push(aId); return; }
     const a = CLUB_BY_ID[aId], b = CLUB_BY_ID[bId];
@@ -481,20 +485,28 @@ function simulateKnockoutRound(T, playerClubId){
     if (involves){
       const playerIsA = playerClubId === aId;
       const opp = playerIsA ? b : a;
-      pm = playMatch(T.comp, opp, Math.random() < .5, dateLabel(S.season.dateISO));
+      const home = formStrength(a, fw) >= formStrength(b, fw);
+      pm = playMatch(T.comp, opp, playerIsA ? home : !home, dateStr);
       if (playerIsA){ sa = pm.gf; sb = pm.ga; } else { sa = pm.ga; sb = pm.gf; }
       playerMatches.push(pm);
       if (pm.detail) T.details.push(pm.detail);
     } else {
-      const r = simulateAbstract(a, b, Math.random() < .5);
+      const r = simulateAbstract(a, b, formStrength(a, fw) >= formStrength(b, fw), fw);
       sa = r.gf; sb = r.ga;
     }
     let winner;
     if (sa > sb) winner = aId;
     else if (sb > sa) winner = bId;
-    else winner = Math.random() < .5 ? aId : bId;
+    else {
+      winner = pickWeighted([
+        {id:aId, weight:shootoutWeight(a)},
+        {id:bId, weight:shootoutWeight(b)}
+      ]);
+    }
     winners.push(winner);
-    T.ties.push({round:T.round, a:aId, b:bId, sa, sb, winner});
+    const fa = formOf(aId), fb = formOf(bId);
+    T.ties.push({round:T.round, a:aId, b:bId, sa, sb, winner,
+      formA:fa.text, formB:fb.text, seq:nextResultSeq()});
   });
   T.teams = winners;
   T.round++;
@@ -652,6 +664,19 @@ function shortDate(iso){
   const d = dateFromISO(iso);
   return d.toLocaleDateString('ru-RU', {day:'numeric', month:'short'});
 }
+/* Матчи разных турниров идут в разные дни одной недели:
+   тур — в начале недели, Кубок — на день позже, еврокубки — в середине. */
+const MATCH_DAY_OFFSET = {
+  league:0, cup:1, ucl:3, uel:3, uecl:3, cwc:0,
+  national:0, friendly:0, intercontinental:0, uclFinal:0
+};
+function matchDayISO(kind){
+  if (!S || !S.season) return '';
+  const off = MATCH_DAY_OFFSET[kind];
+  return addDaysISO(S.season.dateISO, off == null ? 0 : off);
+}
+function matchDayLabel(kind){ return dateLabel(matchDayISO(kind)); }
+function matchDayText(kind){ return shortDate(matchDayISO(kind)); }
 function isTransferWindow(){
   if (!S || !S.season) return false;
   if (S.season.phase === 'offseason') return true;
@@ -1147,6 +1172,7 @@ function normalizeState(){
     }
     S.version = 2;
   }
+  syncResultSeq();
 }
 function loadGame(slot){
   try {
@@ -1674,7 +1700,7 @@ function coachPlayRound(){
       hg = r.gf; ag = r.ga;
     }
     updateTable(L.table, h, a, hg, ag);
-    L.results.push({round:L.round + 1, home:h, away:a, hg, ag});
+    L.results.push({round:L.round + 1, home:h, away:a, hg, ag, seq:nextResultSeq()});
   });
 
   L.round++;
@@ -2092,8 +2118,10 @@ function playMatch(comp, opponent, home, dateStr){
   // Дома играть заметно проще, на выезде — тяжелее. Но исход не гарантирован:
   // пуассоновские голы оставляют шанс и на домашнее поражение, и на выездную победу.
   const HOME_ADV = 6.5;
-  const teamS = club.prestige + boost + (home ? HOME_ADV : 0) + (p.form - 60) * .02;
-  const oppS = opponent.prestige + (home ? 0 : HOME_ADV);
+  const formWeight = comp === 'ucl' ? .30 : comp === 'cup' ? .12 : (comp === 'uel' || comp === 'uecl') ? .18 : .16;
+  const myForm = formOf(club.id), oppForm = formOf(opponent.id);
+  const teamS = club.prestige + boost + (home ? HOME_ADV : 0) + (p.form - 60) * .02 + (myForm.index - 50) * formWeight;
+  const oppS = opponent.prestige + (home ? 0 : HOME_ADV) + (oppForm.index - 50) * formWeight;
   const diff = teamS - oppS;
   let gfL = clamp(1.22 + diff/14, .14, 4.4);
   let gaL = clamp(1.22 - diff/14, .14, 4.4);
@@ -2283,6 +2311,9 @@ function playMatch(comp, opponent, home, dateStr){
     awayGoals: home ? ga : gf,
     events: events.sort((a,b) => a.minute - b.minute),
     stats: {home: home ? teamStats : oppStats, away: home ? oppStats : teamStats},
+    form: home
+      ? {home:{text:myForm.text, index:myForm.index}, away:{text:oppForm.text, index:oppForm.index}}
+      : {home:{text:oppForm.text, index:oppForm.index}, away:{text:myForm.text, index:myForm.index}},
     player: playerStats,
     trainingPoints
   };
@@ -2294,8 +2325,112 @@ function playMatch(comp, opponent, home, dateStr){
     trainingPoints
   };
 }
-function simulateAbstract(a, b, homeA){
-  const diff = a.prestige + (homeA ? 6.5 : 0) - b.prestige;
+/* ---------------- форма команды ---------------- */
+/* Форма собирается из последних матчей во всех турнирах. Индекс 0–100:
+   победы и разница мячей поднимают его, поражения — опускают. */
+let FORM_CACHE = null;
+let RESULT_SEQ = 0;
+function resetFormCache(){ FORM_CACHE = null; }
+function nextResultSeq(){ return ++RESULT_SEQ; }
+/* После загрузки сохранения продолжаем нумерацию результатов,
+   чтобы свежие матчи не оказывались «старее» сохранённых. */
+function syncResultSeq(){
+  let max = RESULT_SEQ;
+  const scan = arr => (arr || []).forEach(r => { if (r && r.seq && r.seq > max) max = r.seq; });
+  if (S && S.season){
+    if (S.season.league) scan(S.season.league.results);
+    if (S.season.cup) scan(S.season.cup.ties);
+    if (S.season.ucl) scan(S.season.ucl.results);
+    [S.season.uefa, S.season.uecl, S.season.cwc].forEach(T => { if (T) scan(T.ties); });
+  }
+  RESULT_SEQ = max;
+}
+function resultPoints(gf, ga){ return gf > ga ? 3 : gf === ga ? 1 : 0; }
+function collectClubResults(clubId){
+  const out = [];
+  if (!S || !S.season) return out;
+  const L = S.season.league;
+  if (L && L.results){
+    L.results.forEach(r => {
+      if (r.homeId === clubId) out.push({gf:r.hg, ga:r.ag, seq:r.seq || 0});
+      else if (r.awayId === clubId) out.push({gf:r.ag, ga:r.hg, seq:r.seq || 0});
+    });
+  }
+  const C = S.season.cup;
+  if (C && C.ties){
+    C.ties.forEach(t => {
+      if (t.a === clubId) out.push({gf:t.scoreA, ga:t.scoreB, seq:t.seq || 0});
+      else if (t.b === clubId) out.push({gf:t.scoreB, ga:t.scoreA, seq:t.seq || 0});
+    });
+  }
+  const U = S.season.ucl;
+  // первые матчи двухматчевых серий ещё не попали в results — учитываем их
+  if (U && U.koTies){
+    U.koTies.forEach(t => {
+      if (t.leg1A == null || t.leg2A != null) return;
+      if (t.a === clubId) out.push({gf:t.leg1A, ga:t.leg1B, seq:t.seq1 || 0});
+      else if (t.b === clubId) out.push({gf:t.leg1B, ga:t.leg1A, seq:t.seq1 || 0});
+    });
+  }
+  if (U && U.results){
+    U.results.forEach(r => {
+      if (r.a === clubId) out.push({gf:r.scoreA, ga:r.scoreB, seq:r.seq || 0});
+      else if (r.b === clubId) out.push({gf:r.scoreB, ga:r.scoreA, seq:r.seq || 0});
+    });
+  }
+  [S.season.uefa, S.season.uecl, S.season.cwc].forEach(T => {
+    if (!T || !T.ties) return;
+    T.ties.forEach(t => {
+      if (t.a === clubId) out.push({gf:t.sa, ga:t.sb, seq:t.seq || 0});
+      else if (t.b === clubId) out.push({gf:t.sb, ga:t.sa, seq:t.seq || 0});
+    });
+  });
+  out.sort((a,b) => (a.seq || 0) - (b.seq || 0));
+  return out;
+}
+function formOf(clubId){
+  if (!FORM_CACHE) FORM_CACHE = {};
+  if (FORM_CACHE[clubId]) return FORM_CACHE[clubId];
+  const games = collectClubResults(clubId).slice(-6);
+  if (!games.length){
+    const neutral = {index:50, points:0, games:0, text:'—', hot:0};
+    FORM_CACHE[clubId] = neutral;
+    return neutral;
+  }
+  const points = games.reduce((a,g) => a + resultPoints(g.gf, g.ga), 0);
+  const gd = games.reduce((a,g) => a + (g.gf - g.ga), 0);
+  const raw = points / (games.length * 3) * 100 + clamp(gd, -8, 8) * 1.4;
+  // по 1–2 матчам форма ещё не показательна — сглаживаем
+  const reliability = Math.min(1, games.length / 4);
+  const index = clamp(Math.round(50 + (raw - 50) * reliability), 0, 100);
+  const text = games.map(g => g.gf > g.ga ? 'В' : g.gf === g.ga ? 'Н' : 'П').join('');
+  const form = {index, points, games:games.length, text, hot:index - 50};
+  FORM_CACHE[clubId] = form;
+  return form;
+}
+function formStrength(club, weight){
+  if (!club) return 60;
+  return club.prestige + (formOf(club.id).index - 50) * (weight == null ? .16 : weight);
+}
+function pickWeighted(entries){
+  const total = entries.reduce((a,e) => a + Math.max(.01, e.weight), 0);
+  let r = Math.random() * total;
+  for (let i=0;i<entries.length;i++){
+    r -= Math.max(.01, entries[i].weight);
+    if (r <= 0) return entries[i].id;
+  }
+  return entries[entries.length-1].id;
+}
+/* Вес в серии пенальти: решает форма, а не только статус клуба. */
+function shootoutWeight(club){
+  if (!club) return 40;
+  return Math.max(8, 40 + (club.prestige - 70) * 1.1 + (formOf(club.id).index - 50) * 1.6);
+}
+function simulateAbstract(a, b, homeA, formWeight){
+  const fw = formWeight == null ? .16 : formWeight;
+  const sa = a.prestige + (formOf(a.id).index - 50) * fw;
+  const sb = b.prestige + (formOf(b.id).index - 50) * fw;
+  const diff = sa + (homeA ? 6.5 : 0) - sb;
   let gfL = clamp(1.22 + diff/14, .14, 4.4);
   let gaL = clamp(1.22 - diff/14, .14, 4.4);
   if (homeA){ gfL *= 1.12; gaL *= .88; }
@@ -2314,7 +2449,8 @@ function simulateLeagueRound(){
   if (!L || L.round >= L.fixtures.length) return [];
   const fixtures = L.fixtures[L.round];
   const out = [];
-  const dateStr = dateLabel(S.season.dateISO);
+  resetFormCache();
+  const dateStr = matchDayLabel('league');
   const roundNo = L.round + 1;
   fixtures.forEach(([homeId, awayId]) => {
     const home = CLUB_BY_ID[homeId], away = CLUB_BY_ID[awayId];
@@ -2334,7 +2470,7 @@ function simulateLeagueRound(){
       creditAbstractGoals(L, awayId, ag);
     }
     updateTable(L.table, homeId, awayId, hg, ag);
-    L.results.push({round:roundNo, homeId, awayId, hg, ag});
+    L.results.push({round:roundNo, homeId, awayId, hg, ag, seq:nextResultSeq()});
   });
   L.round++;
   return out;
@@ -2348,7 +2484,7 @@ function simulateLeagueRoundAbstract(L){
     updateTable(L.table, homeId, awayId, res.gf, res.ga);
     creditAbstractGoals(L, homeId, res.gf);
     creditAbstractGoals(L, awayId, res.ga);
-    L.results.push({round:roundNo, homeId, awayId, hg:res.gf, ag:res.ga});
+    L.results.push({round:roundNo, homeId, awayId, hg:res.gf, ag:res.ga, seq:nextResultSeq()});
   });
   L.round++;
 }
@@ -2364,7 +2500,8 @@ function simulateCupRound(){
   for (let i=0;i<teams.length;i+=2) pairs.push([teams[i], teams[i+1]]);
   const winners = [];
   const playerMatches = [];
-  const dateStr = dateLabel(S.season.dateISO);
+  resetFormCache();
+  const dateStr = matchDayLabel('cup');
   pairs.forEach(([aId, bId]) => {
     if (!bId){ winners.push(aId); return; }
     const a = CLUB_BY_ID[aId], b = CLUB_BY_ID[bId];
@@ -2387,7 +2524,7 @@ function simulateCupRound(){
     else if (scoreB > scoreA) winner = bId;
     else winner = Math.random() < .5 ? aId : bId;
     winners.push(winner);
-    C.ties.push({round:C.round, a:aId, b:bId, scoreA, scoreB, winner});
+    C.ties.push({round:C.round, a:aId, b:bId, scoreA, scoreB, winner, seq:nextResultSeq()});
   });
   C.teams = winners;
   C.round++;
@@ -2403,7 +2540,8 @@ function simulateUCLLeagueRound(){
   if (U.round >= U.fixtures.length) return [];
   const fixtures = U.fixtures[U.round];
   const playerMatches = [];
-  const dateStr = dateLabel(S.season.dateISO);
+  resetFormCache();
+  const dateStr = matchDayLabel('ucl');
 
   fixtures.forEach(([homeId, awayId]) => {
     const home = CLUB_BY_ID[homeId], away = CLUB_BY_ID[awayId];
@@ -2417,11 +2555,14 @@ function simulateUCLLeagueRound(){
       else { hg = pm.ga; ag = pm.gf; }
       playerMatches.push(pm);
     } else {
-      const res = simulateAbstract(home, away, true);
+      const res = simulateAbstract(home, away, true, .30);
       hg = res.gf; ag = res.ga;
     }
     updateTable(U.table, homeId, awayId, hg, ag);
-    U.results.push({stage:'league', a:homeId, b:awayId, scoreA:hg, scoreB:ag});
+    const fh = formOf(homeId), fa = formOf(awayId);
+    U.results.push({stage:'league', a:homeId, b:awayId, scoreA:hg, scoreB:ag,
+      formA:fh.text, formB:fa.text, formAIndex:fh.index, formBIndex:fa.index,
+      seq:nextResultSeq()});
   });
 
   U.round++;
@@ -2458,7 +2599,8 @@ function simulateUCLTwoLegStage(stage){
   const U = S.season.ucl;
   if (!U || U.stage !== stage) return [];
   const playerMatches = [];
-  const dateStr = dateLabel(S.season.dateISO);
+  resetFormCache();
+  const dateStr = matchDayLabel('ucl');
 
   if (U.leg === 1){
     const pairs = uclPairsForStage(stage);
@@ -2481,7 +2623,7 @@ function simulateUCLTwoLegStage(stage){
         scoreA = playerIsA ? pm.gf : pm.ga;
         scoreB = playerIsA ? pm.ga : pm.gf;
       } else {
-        const res = simulateAbstract(b, a, true);
+        const res = simulateAbstract(b, a, true, .30);
         scoreB = res.gf;
         scoreA = res.ga;
       }
@@ -2489,6 +2631,7 @@ function simulateUCLTwoLegStage(stage){
       tie.leg1B = scoreB;
       tie.aggA = scoreA;
       tie.aggB = scoreB;
+      tie.seq1 = nextResultSeq();
     });
 
     U.leg = 2;
@@ -2511,7 +2654,7 @@ function simulateUCLTwoLegStage(stage){
       scoreA = playerIsA ? pm.gf : pm.ga;
       scoreB = playerIsA ? pm.ga : pm.gf;
     } else {
-      const res = simulateAbstract(a, b, true);
+      const res = simulateAbstract(a, b, true, .30);
       scoreA = res.gf;
       scoreB = res.ga;
     }
@@ -2519,13 +2662,25 @@ function simulateUCLTwoLegStage(stage){
     tie.leg2B = scoreB;
     tie.aggA += scoreA;
     tie.aggB += scoreB;
-    tie.winner = tie.aggA > tie.aggB ? tie.a : tie.aggB > tie.aggA ? tie.b : (Math.random() < .5 ? tie.a : tie.b);
+    if (tie.aggA > tie.aggB) tie.winner = tie.a;
+    else if (tie.aggB > tie.aggA) tie.winner = tie.b;
+    else {
+      // ничья по сумме — серия пенальти, где вес клуба зависит от формы
+      tie.penalties = true;
+      tie.winner = pickWeighted([
+        {id:tie.a, weight:shootoutWeight(a)},
+        {id:tie.b, weight:shootoutWeight(b)}
+      ]);
+    }
     winners.push(tie.winner);
 
+    const fa = formOf(tie.a), fb = formOf(tie.b);
     U.results.push({
       stage, a:tie.a, b:tie.b,
       scoreA:tie.aggA, scoreB:tie.aggB, winner:tie.winner,
-      leg1A:tie.leg1A, leg1B:tie.leg1B, leg2A:tie.leg2A, leg2B:tie.leg2B
+      leg1A:tie.leg1A, leg1B:tie.leg1B, leg2A:tie.leg2A, leg2B:tie.leg2B,
+      penalties:!!tie.penalties, formA:fa.text, formB:fb.text,
+      formAIndex:fa.index, formBIndex:fb.index, seq:nextResultSeq()
     });
   });
 
@@ -2567,7 +2722,9 @@ function simulateUCLKnockout(stage){
   const teams = U.koTeams.slice();
   const winners = [];
   const playerMatches = [];
-  const dateStr = dateLabel(S.season.dateISO);
+  resetFormCache();
+  const dateStr = matchDayLabel('ucl');
+  const fw = stage === 'final' ? .38 : .30;
   for (let i=0;i<teams.length;i+=2){
     const a = CLUB_BY_ID[teams[i]], b = CLUB_BY_ID[teams[i+1]];
     if (!a || !b){ if (a) winners.push(a.id); continue; }
@@ -2575,7 +2732,8 @@ function simulateUCLKnockout(stage){
     const involves = U.playerClubId && (a.id === U.playerClubId || b.id === U.playerClubId);
     if (involves){
       const playerIsA = a.id === U.playerClubId;
-      const home = a.prestige >= b.prestige;
+      // «Дома» играет команда в лучшей форме, а не просто более статусная
+      const home = formStrength(a, .30) >= formStrength(b, .30);
       const playerHome = playerIsA ? home : !home;
       const opp = playerIsA ? b : a;
       pm = playMatch('ucl', opp, playerHome, dateStr);
@@ -2583,15 +2741,23 @@ function simulateUCLKnockout(stage){
       else { scoreA = pm.ga; scoreB = pm.gf; }
       playerMatches.push(pm);
     } else {
-      const res = simulateAbstract(a, b, a.prestige >= b.prestige);
+      const res = simulateAbstract(a, b, formStrength(a, .30) >= formStrength(b, .30), fw);
       scoreA = res.gf; scoreB = res.ga;
     }
     let winner;
     if (scoreA > scoreB) winner = a.id;
     else if (scoreB > scoreA) winner = b.id;
-    else winner = Math.random() < .5 ? a.id : b.id;
+    else {
+      winner = pickWeighted([
+        {id:a.id, weight:shootoutWeight(a)},
+        {id:b.id, weight:shootoutWeight(b)}
+      ]);
+    }
     winners.push(winner);
-    U.results.push({stage, a:a.id, b:b.id, scoreA, scoreB, winner});
+    const fa = formOf(a.id), fb = formOf(b.id);
+    U.results.push({stage, a:a.id, b:b.id, scoreA, scoreB, winner,
+      penalties: scoreA === scoreB, formA:fa.text, formB:fb.text,
+      formAIndex:fa.index, formBIndex:fb.index, seq:nextResultSeq()});
   }
   U.koTeams = winners;
   if (U.playerClubId && !winners.includes(U.playerClubId)){
@@ -2601,7 +2767,12 @@ function simulateUCLKnockout(stage){
   if (stage === 'final'){
     U.winner = winners[0] || null;
     U.stage = 'done';
-    if (U.winner) addNews(`Лига чемпионов: победитель — ${CLUB_BY_ID[U.winner].name}.`, 'good');
+    if (U.winner){
+      const wf = formOf(U.winner);
+      const last = U.results.filter(r => r.stage === 'final').slice(-1)[0];
+      const line = last ? ` (${last.scoreA}:${last.scoreB}${last.penalties ? ', по пенальти' : ''})` : '';
+      addNews(`Лига чемпионов: победитель — ${CLUB_BY_ID[U.winner].name}${line}. Форма чемпиона: ${wf.text} · индекс ${wf.index}.`, 'good');
+    }
   } else {
     U.stage = stage === 'r16' ? 'qf' : stage === 'qf' ? 'sf' : 'final';
     addNews(`Лига чемпионов: стадия ${stage === 'r16' ? '1/4 финала' : stage === 'qf' ? '1/2 финала' : 'финал'} определена.`, 'info');
@@ -2924,6 +3095,7 @@ function advanceWeek(){
   if (S.season.phase === 'offseason') return {offseason:true};
   const cal = S.season.calendar[S.season.weekIndex];
   if (!cal) return {finished:true};
+  resetFormCache();
   const summary = {
     weekIndex: S.season.weekIndex,
     date: dateLabel(S.season.dateISO),
