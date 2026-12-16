@@ -1,13 +1,13 @@
 # PRO CAREER — 2D football career simulator
 
-Browser version of the game (plain HTML/CSS/JS, no build step). Version 15.8.
+Browser version of the game (plain HTML/CSS/JS, no build step). Version 15.9.
 
 ## Features
 
 - 14 leagues, real 2026 squads, historical 2007/08 squads and club badges.
 - Living world: real transfer windows from 2007/08 to 2025/26, generated windows
   after that; players age, move clubs and retire.
-- Career from academy to the top: the player starts at 85 OVR with a 99 ceiling
+- Career from academy to the top: the player starts at 65 OVR with a 99 ceiling
   and can win the league, domestic cup, Champions League, Club World Cup,
   Euro and the World Cup.
 - Champions League: 36-team league phase, playoff, two-leg knockout and final.
@@ -17,8 +17,9 @@ Browser version of the game (plain HTML/CSS/JS, no build step). Version 15.8.
   matches on Wednesday/Thursday.
 - Champions League form system: a 0–100 form index affects results, home
   advantage, penalty shootouts and the final.
-- Arcade scoring: about 5 goals per match on average, no team scores more
-  than 6 and no match ends with more than 9 goals.
+- Realistic scoring: about 3 goals per match on average, a top club beats
+  mid-table sides 3–4:0 and no match ends with more than 6 goals in total.
+- Playing for a club gives it a small edge (slightly better trophy chances).
 - Coach career after retirement: club choice, tactics, league, reputation,
   offers and firing.
 

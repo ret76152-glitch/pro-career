@@ -92,10 +92,17 @@ function createPlayer(input){
     .filter(a => (weights[a.id] || 0) > 0 && (!a.gkOnly || input.position === 'GK'))
     .sort((a,b) => (weights[b.id] || 0) - (weights[a.id] || 0));
   let guard = 0;
-  // Новый игрок стартует с 85 OVR; потолок карьеры — 99.
-  while (overall < 85 && guard++ < 800 && weighted.length){
+  // Новый игрок стартует с 65 OVR; потолок карьеры — 99.
+  while (overall < 65 && guard++ < 800 && weighted.length){
     const a = weighted[guard % weighted.length];
     if ((attrs[a.id] || 0) < 93) attrs[a.id] = Math.min(93, (attrs[a.id] || 0) + 1);
+    overall = calcOverall(attrs, input.position);
+  }
+  // Если случайные стартовые атрибуты вышли выше — опускаем ровно до 65.
+  let shrink = 0;
+  while (overall > 65 && shrink++ < 800 && weighted.length){
+    const a = weighted[shrink % weighted.length];
+    if ((attrs[a.id] || 0) > 15) attrs[a.id] = Math.max(10, (attrs[a.id] || 0) - 1);
     overall = calcOverall(attrs, input.position);
   }
   overall = calcOverall(attrs, input.position);
@@ -1890,6 +1897,9 @@ function retireCareer(){
    ============================================================ */
 const GOAL_SHARE = {GK:0, CB:.02, LB:.04, RB:.04, CDM:.05, CM:.12, CAM:.24, LW:.30, RW:.30, ST:.42};
 const ASSIST_SHARE = {GK:.01, CB:.04, LB:.15, RB:.15, CDM:.10, CM:.23, CAM:.36, LW:.30, RW:.30, ST:.15};
+// При футбольных счётах (2–4 гола за матч) доля голов игрока в команде
+// должна быть умеренной: иначе форвард «съедает» почти все голы.
+const PLAYER_FINISH_SCALE = .3;
 const INJURY_TYPES = ['мышечное повреждение','растяжение связок','ушиб голеностопа','повреждение колена','сотрясение','перегрузка'];
 const EURO_NATIONS = ['Франция','Англия','Испания','Португалия','Германия','Италия','Нидерланды','Бельгия','Хорватия','Дания','Турция','Швейцария','Украина','Сербия','Австрия','Швеция','Россия'];
 
@@ -2143,18 +2153,22 @@ function playMatch(comp, opponent, home, dateStr){
       reserve = simulateReserveMatch();
     }
   }
-  // Прайм игрока реально усиливает команду: 85 OVR даёт около +5, 99 — около +8.
+  // Прайм игрока реально усиливает команду: 65 OVR — почти без бонуса, к 99 — до +14.
   const boost = played ? playerPrimeFactor() * 8 + (p.overall - club.prestige) * .06 + (p.captain ? 1.2 : 0) : 0;
+  // Клуб, за который выступает игрок, всегда получает небольшую «ауру»:
+  // чуть больше шансов на победы и трофеи, но без гарантий.
+  const PLAYER_CLUB_EDGE = 2.2;
   // Дома играть заметно проще, на выезде — тяжелее. Но исход не гарантирован:
   // пуассоновские голы оставляют шанс и на домашнее поражение, и на выездную победу.
   const HOME_ADV = 6.5;
   const formWeight = comp === 'ucl' ? .30 : comp === 'cup' ? .12 : (comp === 'uel' || comp === 'uecl') ? .18 : .16;
   const myForm = formOf(club.id), oppForm = formOf(opponent.id);
-  const teamS = club.prestige + boost + (home ? HOME_ADV : 0) + (p.form - 60) * .02 + (myForm.index - 50) * formWeight + rnd(-3.2, 3.2);
+  const teamS = club.prestige + boost + PLAYER_CLUB_EDGE + (home ? HOME_ADV : 0) + (p.form - 60) * .02 + (myForm.index - 50) * formWeight + rnd(-3.2, 3.2);
   const oppS = opponent.prestige + (home ? 0 : HOME_ADV) + (oppForm.index - 50) * formWeight + rnd(-3.2, 3.2);
   const diff = teamS - oppS;
-  let gfL = clamp(2.65 + diff/20, .45, 4.9);
-  let gaL = clamp(2.65 - diff/20, .45, 4.9);
+  // Обычный футбольный счёт: в среднем около трёх мячей за матч.
+  let gfL = clamp(1.55 + diff/17, .3, 3.8);
+  let gaL = clamp(1.55 - diff/17, .3, 3.8);
   if (home){ gfL *= 1.10; gaL *= .90; }
   else { gfL *= .90; gaL *= 1.10; }
   const capped = capMatchGoals(poisson(gfL), poisson(gaL));
@@ -2191,7 +2205,7 @@ function playMatch(comp, opponent, home, dateStr){
   const ovrAssist = clamp(.5 + p.overall/80, .65, 1.7);
   const posGoal = p.position === 'ST' ? 1.1 : p.position === 'CAM' ? 1.03 : 1;
   const posAssist = ['CAM','CM','LW','RW','LB','RB'].includes(p.position) ? 1.08 : 1;
-  const goalChance = played ? clamp(gShare * (.7 + p.attributes.shooting*.006 + p.form*.002) * ovrGoal * posGoal * minuteFactor, 0, .82) : 0;
+  const goalChance = played ? clamp(gShare * (.7 + p.attributes.shooting*.006 + p.form*.002) * ovrGoal * posGoal * minuteFactor * PLAYER_FINISH_SCALE, 0, .5) : 0;
   const assistChance = played ? clamp(aShare * (.7 + p.attributes.passing*.006 + p.form*.002) * ovrAssist * posAssist * minuteFactor, 0, .78) : 0;
 
   for (let i=0;i<gf;i++){
@@ -2455,14 +2469,16 @@ function pickWeighted(entries){
 /* Вес в серии пенальти: решает форма, а не только статус клуба. */
 function shootoutWeight(club){
   if (!club) return 40;
-  return Math.max(8, 40 + (club.prestige - 70) * 1.1 + (formOf(club.id).index - 50) * 1.6);
+  // Клуб игрока чуть увереннее в серии пенальти.
+  const edge = S && S.player && S.player.clubId === club.id ? 4 : 0;
+  return Math.max(8, 40 + (club.prestige - 70) * 1.1 + (formOf(club.id).index - 50) * 1.6 + edge);
 }
-/* Счёт в матче: средний тотал около 5 мячей, ни одна команда
-   не забивает больше шести, а суммарно — больше девяти. */
+/* Счёт ближе к настоящему футболу: средний тотал около трёх мячей,
+   топ-клуб против середняка забивает 3–4, а больше шести на двоих не бывает. */
 function capMatchGoals(gf, ga){
   gf = clamp(Math.round(gf), 0, 6);
   ga = clamp(Math.round(ga), 0, 6);
-  while (gf + ga > 9){
+  while (gf + ga > 6){
     if (gf >= ga && gf > 0) gf--;
     else if (ga > 0) ga--;
     else break;
@@ -2483,8 +2499,8 @@ function simulateAbstract(a, b, homeA, formWeight){
   const sa = a.prestige + (formOf(a.id).index - 50) * fw + rnd(-3.6, 3.6);
   const sb = b.prestige + (formOf(b.id).index - 50) * fw + rnd(-3.6, 3.6);
   const diff = sa + (homeA ? 6.5 : 0) - sb;
-  let gfL = clamp(2.65 + diff/20, .45, 4.9);
-  let gaL = clamp(2.65 - diff/20, .45, 4.9);
+  let gfL = clamp(1.55 + diff/17, .3, 3.8);
+  let gaL = clamp(1.55 - diff/17, .3, 3.8);
   if (homeA){ gfL *= 1.10; gaL *= .90; }
   else { gfL *= .90; gaL *= 1.10; }
   const res = capMatchGoals(poisson(gfL), poisson(gaL));
@@ -2493,8 +2509,8 @@ function simulateAbstract(a, b, homeA, formWeight){
 function simulateAbstractNat(a, b){
   const diff = a - b + rnd(-3, 3);
   const res = capMatchGoals(
-    poisson(clamp(2.45 + diff/22, .4, 4.7)),
-    poisson(clamp(2.45 - diff/22, .4, 4.7))
+    poisson(clamp(1.5 + diff/19, .3, 3.6)),
+    poisson(clamp(1.5 - diff/19, .3, 3.6))
   );
   return {gf:res.gf, ga:res.ga};
 }
@@ -2851,12 +2867,13 @@ function playNationalMatch(opponentName, opponentStrength, comp, dateStr){
   const strength = nationOf(p.country);
   const available = !p.injury && p.suspension <= 0;
   const called = available && (p.overall >= strength - 14 || (p.reputation >= 30 && p.overall >= strength - 17));
-  // Звезда сборной в прайме тащит команду: 85 OVR — примерно +5 к силе.
+  // Звезда сборной в прайме тащит команду: к 99 OVR — до +14 к силе.
   const star = called ? playerPrimeFactor() * 8 : 0;
-  const diff = strength + star + 2 - opponentStrength + rnd(-3, 3);
+  // Если игрок в обойме, сборная тоже получает небольшой бонус.
+  const diff = strength + star + (called ? 1.5 : 0) + 2 - opponentStrength + rnd(-3, 3);
   const capped = capMatchGoals(
-    poisson(clamp(2.5 + diff/22, .4, 4.8)),
-    poisson(clamp(2.5 - diff/22, .4, 4.8))
+    poisson(clamp(1.55 + diff/19, .3, 3.6)),
+    poisson(clamp(1.55 - diff/19, .3, 3.6))
   );
   const gf = capped.gf;
   const ga = capped.ga;
@@ -2873,7 +2890,7 @@ function playNationalMatch(opponentName, opponentStrength, comp, dateStr){
     const ovrAssist = clamp(.5 + p.overall/80, .65, 1.7);
     const posGoal = p.position === 'ST' ? 1.1 : p.position === 'CAM' ? 1.03 : 1;
     const posAssist = ['CAM','CM','LW','RW','LB','RB'].includes(p.position) ? 1.08 : 1;
-    const pGoal = clamp(gShare * (.7 + p.attributes.shooting*.006 + p.form*.002) * ovrGoal * posGoal * minuteFactor, 0, .8);
+    const pGoal = clamp(gShare * (.7 + p.attributes.shooting*.006 + p.form*.002) * ovrGoal * posGoal * minuteFactor * PLAYER_FINISH_SCALE, 0, .5);
     const pAssist = clamp(aShare * (.7 + p.attributes.passing*.006 + p.form*.002) * ovrAssist * posAssist * minuteFactor, 0, .74);
     for (let i=0;i<gf;i++){
       if (Math.random() < pGoal){ goals++; goalMinutes.push(ri(1,90)); }
